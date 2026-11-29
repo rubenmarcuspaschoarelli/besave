@@ -21,6 +21,17 @@ O WhatsApp Web tem um segundo jeito de vincular: **"Entrar com número de telefo
 8 caracteres que o dono digita no celular (WhatsApp → Aparelhos conectados → Conectar aparelho → Conectar com número
 de telefone). Não precisa de câmera, de VNC nem de outra tela: dá para fazer de qualquer lugar com o celular.
 
+**Teste real de 29/11 (inst1, `f0371f8`)** — passos 1, 2, 4 e 5 PASS; passo 3 parcial, e daí vêm as Saídas 3
+(modal e mensagens), 9 e 10:
+- o dono desvinculou às ~15:07; o robô **não percebeu no rodízio**: falhou todos os grupos com timeout de `#side`
+  por ~9 min, até o batimento vencer e o vigia reiniciar (15:16);
+- na partida, `sem pareamento.numero no config`: o número tinha sido gravado em 28/11 **com o robô rodando**, e o
+  estado em memória regravou o `config.json` inteiro sem a chave;
+- com o número de volta, códigos às 15:21 e 15:32; o dono digitou um código já substituído e às 15:35 o WhatsApp
+  abriu o modal **"Muitas tentativas incorretas"**; o robô ficou 45 min tentando pedir código atrás do modal
+  (`TimeoutError` a cada 60 s, sem contar no teto); o vínculo voltou pelo QR no VNC, e o Telegram disse
+  "vinculado de novo pelo codigo".
+
 ## Saídas
 1. **Detectar a tela de login.** Em `wa/browser.py`, `abrir_whatsapp` espera o que vier primeiro: `#pane-side`
    (logado, segue como hoje) ou a tela de vincular (o canvas do QR ou o link "Entrar com número de telefone").
@@ -47,12 +58,21 @@ de telefone). Não precisa de câmera, de VNC nem de outra tela: dá para fazer 
      campo, digita `+` e os dígitos com DDI e confere que os dígitos do `value` final são os do config (máscara
      do campo não pode duplicar o DDI); divergente → não avança, log sem o número e mensagem do VNC (abaixo);
    - Telegram (mensagem inteira, comparada no teste):
-     `WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (pedido as HH:MM, Brasilia).`
-   - fica **vivo** esperando: não sai a cada 5 min. `#pane-side` apareceu → `[sessao] vinculado pelo codigo`,
-     Telegram `WhatsApp: vinculado de novo pelo codigo; captura retomada.` e segue para o rodízio;
+     `WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (pedido as HH:MM, Brasilia; vale ate HH:MM; use so este, os anteriores nao valem mais).`
+     — "vale ate" = pedido + `pareamento.validade_min`. Código vencido ou substituído digitado no celular conta
+     como tentativa incorreta no WhatsApp (29/11);
+   - fica **vivo** esperando: não sai a cada 5 min. `#pane-side` apareceu (pelo código **ou** pelo QR lido no VNC)
+     → `[sessao] vinculado`, Telegram `WhatsApp: vinculado de novo; captura retomada.` e segue para o rodízio;
    - código expirou (a página voltou ao QR ou ao campo do número, ou passou `pareamento.validade_min`, padrão 10)
      → pede outro. **No máximo 3 códigos por hora e 12 por dia**; atingido o teto, espera a próxima hora cheia sem
      pedir e manda uma vez `WhatsApp desconectado: limite de codigos atingido; proximo pedido as HH:MM (Brasilia).`;
+   - **modal "Muitas tentativas incorretas"** (título; corpo `Você fez muitas tentativas incorretas de conectar um
+     dispositivo. Tente novamente mais tarde.`; botão `OK`; aparece sobre a tela "Insira o número de telefone";
+     colhido do print da tela real de 29/11, texto en a confirmar na fixture): conferido antes e depois de cada
+     pedido de código. Visto → clica em `OK`, não pede código por `pareamento.bloqueio_min` (padrão **60**), segue
+     na espera viva (QR lido no VNC continua valendo) e manda **uma vez por bloqueio**
+     `WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as HH:MM (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.`
+     Pedido que falha (timeout, modal) não conta no teto de códigos;
    - sem `pareamento.numero` no config → não tenta; Telegram uma vez por partida
      `WhatsApp desconectado e sem pareamento.numero no config: ler o QR pela tela VNC :2.` e espera como hoje
      (sem sair em laço: mesma espera viva da Saída 3);
@@ -83,11 +103,22 @@ de telefone). Não precisa de câmera, de VNC nem de outra tela: dá para fazer 
    o agente confere e completa (textos em en, contêineres) num perfil **temporário** no PC (fora de
    `user_data/`) até a tela do número, **sem** pedir código. Na tela do código, `data-link-code` e os `span`
    levam um código inventado (`T,E,S,T,E,1,2,3`); número sempre `REDACTED`; elementos de extensão do navegador
-   (ex.: `kpm-field-badge`, de gerenciador de senhas) saem do recorte. Os testes de página usam essas fixtures
+   (ex.: `kpm-field-badge`, de gerenciador de senhas) saem do recorte. Modal "Muitas tentativas incorretas":
+   HTML mínimo com o texto da Saída 3, marcado como **reconstruído do print de 29/11, DOM a confirmar**. Os testes de página usam essas fixtures
    num simulador só de teste (como na AD-120).
 8. **README** de `capture-chat-groups`: o que fazer com cada mensagem nova, a chave `pareamento`, como forçar a
    leitura do QR pelo VNC (`pareamento.numero` vazio), onde ficam `user_data.copia/` e `user_data.qr/` e como
-   restaurar à mão. `config.example.json` com `pareamento: {numero: "", validade_min: 10, _obs}`.
+   restaurar à mão; editar `conf/config.json` **com o robô parado** (Saída 10 protege as chaves de config, mas o
+   estado — `grupos`, `controle` — é do robô). `config.example.json` com
+   `pareamento: {numero: "", validade_min: 10, bloqueio_min: 60, _obs}`.
+9. **Logout durante o rodízio.** Quando `abrir_grupo` falha por timeout de `#side`, o robô confere a tela de
+   login com os seletores da Saída 1. É a tela de login → log `[sessao] tela de login durante o rodizio`, sai do
+   rodízio e entra no mesmo fluxo da partida (Saídas 2 e 3: cópia não tentada → restaura; senão, código), sem
+   esperar o batimento vencer. Não é → segue como hoje (erro do grupo, próximo grupo).
+10. **Config editado por fora não se perde.** `wa/estado.salvar` relê o `config.json` do disco e grava as chaves
+    de estado (`grupos`, `controle`) sobre ele, preservando as demais como estão no disco (gravação atômica:
+    arquivo temporário + `replace`, mantendo dono e permissão). Arquivo ilegível no disco → grava como hoje e
+    loga. Formato do arquivo não muda.
 
 ## Regras
 1. Nada de código ou número no log inteiro (Saída 3); fixtures redigidas (regra 11).
@@ -117,16 +148,27 @@ de telefone). Não precisa de câmera, de VNC nem de outra tela: dá para fazer 
     falhando → aviso e `start` mesmo assim; a ordem é `stop`, cópia, `start` (comando inteiro comparado);
   - vigia: RSS 2501 MB saudável → dispara; 2499 → não; 2501 com batimento vencido → regra de parado, não a de
     memória; 2º disparo em 50 min → não; aviso só no 2º em 6 h;
-  - mutantes: tirar o teto de códigos, trocar `>` por `>=` no RSS, copiar sem checar `Grupo aberto`.
+  - modal de tentativas incorretas → clica `OK`, nenhum pedido por 60 min (relógio simulado), mensagem inteira
+    uma vez; 61 min → pede; QR durante o bloqueio → `[sessao] vinculado`; mensagem do código com "vale ate" e
+    "use so este" comparada inteira; vínculo pelo QR → mensagem neutra;
+  - rodízio: 1º grupo abre, no 2º a página vira a tela do QR → entra no fluxo de sessão sem esperar o
+    batimento; timeout de `#side` sem tela de login → segue para o próximo grupo;
+  - `estado.salvar` com `pareamento` gravado por fora depois do `carregar` → a chave sobrevive; `grupos` e
+    `controle` saem os do robô;
+  - mutantes: tirar o teto de códigos, trocar `>` por `>=` no RSS, copiar sem checar `Grupo aberto`; não clicar
+    `OK`; bloqueio de 0 min; mensagem antiga do código; não checar login no timeout de `#side`; `salvar` sem
+    reler o disco.
 - `pytest` e `ruff` do job `tools` verdes; os testes do vigia e do script rodam também no WSL (lição 32).
 - **Real (dono, inst1, branch da PR; bloqueia o merge):**
   1. reinício programado à mão (`systemctl --user start besave-reinicio-whatsapp.service`): log com a linha da
      cópia (tamanho e tempo), `Grupo aberto` depois;
   2. com o robô parado, renomear `user_data/` para `user_data.teste/` (simula sessão perdida) e partir: restaura a
      cópia, abre grupo, Telegram da Saída 2;
-  3. desvincular o aparelho pelo celular: o robô cai na tela de login, a cópia não resolve (já tentada ou sessão
-     desvinculada no servidor), chega o código no Telegram, o dono digita no celular, `Grupo aberto` e Telegram
-     de vinculado; o dono confere que a fixture da tela do código bate com a página do dia (redigida);
+  3. desvincular o aparelho pelo celular **com o robô no rodízio**: `[sessao] tela de login durante o rodizio`
+     em até 1 volta (Saída 9), a cópia não resolve (já tentada ou sessão desvinculada no servidor), chega o código
+     no Telegram, o dono digita **o código mais recente, logo que chega**, `Grupo aberto` e Telegram de vinculado;
+     o dono confere que a fixture da tela do código bate com a página do dia (redigida). Se o WhatsApp mostrar o
+     modal de tentativas incorretas, vale como prova da Saída 3 (OK clicado, mensagem de bloqueio, QR pelo VNC);
   4. `BESAVE_WHATSAPP_RSS_MAX_MB=500` no vigia (só no teste): reinício por memória com cópia e `Grupo aberto`;
      volta ao padrão;
   5. `journalctl` do vigia sem reinício durante o passo 3.
