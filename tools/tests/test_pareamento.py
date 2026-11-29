@@ -39,12 +39,13 @@ class TelaFalsa:
     """Estados da pagina real. `vincula_em`: instante em que o celular conclui o vinculo (estado vira logado)."""
 
     def __init__(self, relogio, estado=p.QR, valor=None, codigos=None, vincula_em=None, modal=False,
-                 modal_ao_avancar=0, timeouts=0):
+                 modal_ao_avancar=0, timeouts=0, codigo_sob_modal=False):
         self.relogio = relogio
         self._estado = estado
         self.modal = modal                      # "Muitas tentativas incorretas" na tela
         self.modal_ao_avancar = modal_ao_avancar  # quantos Avancar seguintes abrem o modal (o codigo nao vem)
         self.timeouts = timeouts                # quantas leituras do codigo estouram o tempo
+        self.codigo_sob_modal = codigo_sob_modal  # o codigo chega a ser lido e o modal aparece por cima
         self.valor = valor          # o que o campo mostra depois de digitar (None = mascara do WhatsApp)
         self.codigos = list(codigos) if codigos is not None else None
         self.vincula_em = vincula_em
@@ -85,7 +86,7 @@ class TelaFalsa:
         if self.timeouts:                       # a pagina nao mostrou o codigo a tempo
             self.timeouts -= 1
             raise TimeoutError("WhatsApp Web sem tela conhecida em 30 s")
-        if self.modal:                          # a tela real fica atras do modal: a espera pelo codigo estoura
+        if self.modal and not self.codigo_sob_modal:  # a tela fica atras do modal: a espera pelo codigo estoura
             raise TimeoutError("WhatsApp Web sem tela conhecida em 30 s")
         self._estado = p.CODIGO
         return self.codigos.pop(0) if self.codigos else codigo_da_fixture()
@@ -421,3 +422,11 @@ def test_vinculo_pelo_qr_loga_e_manda_a_mensagem_neutra(tmp_path, capsys, bloque
     assert c.enviados.count("WhatsApp: vinculado de novo; captura retomada.") == 1
     assert pedidos_as(c.enviados) == []                               # vinculou sem codigo
     assert capsys.readouterr().out.splitlines()[-1] == "[sessao] vinculado"
+
+
+def test_modal_depois_de_um_codigo_lido_nao_manda_o_codigo(tmp_path):  # BLQ-01: conferido DEPOIS do pedido
+    c = Cenario(tmp_path, modal_ao_avancar=1, codigo_sob_modal=True, vincula_em=T0 + timedelta(minutes=30))
+    c.rodar()
+    assert c.tela.acoes[:5] == ["abrir_numero", "informar_numero", "avancar", "ler_codigo", "ok"]
+    assert c.enviados == [MSG_BLOQUEIO_1300, "WhatsApp: vinculado de novo; captura retomada."]   # nenhum codigo
+    assert _teto_gravado(tmp_path) == []                                # o pedido com modal nao conta

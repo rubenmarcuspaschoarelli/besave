@@ -21,7 +21,7 @@ T7 → T8
 T9 → T10
 
 ### Phase 7: Teste real, passo 3 (29/11)
-T11 → T12 → T13 → T14
+T11 → T12 → T13 → T14 → T15
 
 ```
 T1 → T2
@@ -37,6 +37,7 @@ T10 → T11
 T11 → T12
 T12 → T13
 T13 → T14
+T14 → T15
 ```
 
 ## Task Breakdown
@@ -152,6 +153,14 @@ T13 → T14
 **Reqs**: CFG-01, BLQ-02, PAR-03, PAR-05
 **Tests**: `tools/tests/test_estado_config.py`, `tools/tests/test_pareamento.py`
 **Gate**: `cd tools && pytest && ruff check vps/ tests/`; WSL: `pytest tests/test_estado_config.py` (permissão, 0 skip)
+
+### T15: Lacuna do Verifier (ciclo 7) ✅
+**What**: modal que aparece depois de um código lido: OK clicado, só a mensagem de bloqueio, nenhum código ao Telegram, teto vazio (mutante M68b sobrevivente).
+**Where**: `tools/tests/test_pareamento.py`
+**Depends on**: T14
+**Reqs**: BLQ-01
+**Tests**: `tools/tests/test_pareamento.py`
+**Gate**: `cd tools && pytest tests/test_pareamento.py && ruff check vps/ tests/`
 
 ## Test Coverage Matrix
 
