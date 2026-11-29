@@ -21,7 +21,7 @@ T7 → T8
 T9 → T10
 
 ### Phase 7: Teste real, passo 3 (29/11)
-T11 → T12 → T13
+T11 → T12 → T13 → T14
 
 ```
 T1 → T2
@@ -36,6 +36,7 @@ T9 → T10
 T10 → T11
 T11 → T12
 T12 → T13
+T13 → T14
 ```
 
 ## Task Breakdown
@@ -143,6 +144,14 @@ T12 → T13
 **Reqs**: CFG-01, DOC-01
 **Tests**: `tools/tests/test_estado_config.py`
 **Gate**: `cd tools && pytest && ruff check vps/ tests/`
+
+### T14: Spec atualizada (#143): salvar atômico, teto sem pedidos falhos, vínculo pelo QR ✅
+**What**: `estado.salvar` relê o disco, grava `grupos`/`controle` por cima, temporário + `replace` com modo e dono do arquivo, loga disco ilegível; o teto só conta o pedido em que a página mostrou um código (timeout e modal não contam); teste do vínculo pelo QR com e sem bloqueio.
+**Where**: `tools/capture-chat-groups/wa/estado.py`, `tools/capture-chat-groups/wa/pareamento.py`
+**Depends on**: T13
+**Reqs**: CFG-01, BLQ-02, PAR-03, PAR-05
+**Tests**: `tools/tests/test_estado_config.py`, `tools/tests/test_pareamento.py`
+**Gate**: `cd tools && pytest && ruff check vps/ tests/`; WSL: `pytest tests/test_estado_config.py` (permissão, 0 skip)
 
 ## Test Coverage Matrix
 

@@ -332,9 +332,8 @@ class Vinculo:
                 self.vnc = True
                 self.avisar(msg_numero_recusado(self.numero))
                 return
-            self.teto.registrar(agora)
             self.tela.avancar()
-            codigo = codigo_valido(self.tela.ler_codigo())
+            bruto = self.tela.ler_codigo()
         except Exception as e:  # noqa: BLE001
             if self._bloqueado(agora):             # o modal cobre a tela e a espera pelo codigo estoura
                 return
@@ -343,6 +342,10 @@ class Vinculo:
             return
         if self._bloqueado(agora):                 # depois do pedido
             return
+        # So conta no teto o pedido em que a pagina mostrou um codigo: timeout e modal nao contam (spec, 29/11).
+        # Codigo fora do formato conta: o WhatsApp gerou um codigo, so a leitura falhou.
+        self.teto.registrar(agora)
+        codigo = codigo_valido(bruto)
         if codigo is None:
             print("[sessao] ERRO: codigo da pagina fora de 8 caracteres [A-Z0-9]; novo pedido.")
             return

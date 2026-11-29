@@ -72,7 +72,7 @@ caiu na tela do QR e o robô saiu a cada 5,5 min (254 partidas) sem ninguém pod
 ### P1: Bloqueio por tentativas incorretas (teste real, 29/11)
 
 1. WHEN o modal "Muitas tentativas incorretas" (texto visível do título, pt-BR; en a confirmar na fixture) está na tela antes ou depois de um pedido de código THEN o robô SHALL clicar em OK e entrar em bloqueio. (BLQ-01)
-2. WHILE em bloqueio THEN o robô SHALL não pedir código por `pareamento.bloqueio_min` (padrão 60), seguir na espera viva com batimento `fase: "pareamento"` e mandar uma vez por bloqueio `WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as HH:MM (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.` (BLQ-02)
+2. WHILE em bloqueio THEN o robô SHALL não pedir código por `pareamento.bloqueio_min` (padrão 60); pedido que falha (timeout, modal) não conta no teto de códigos;, seguir na espera viva com batimento `fase: "pareamento"` e mandar uma vez por bloqueio `WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as HH:MM (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.` (BLQ-02)
 3. WHEN o QR é lido durante o bloqueio THEN o robô SHALL vincular como em PAR-03. (BLQ-03)
 
 ### P1: Logout no meio do rodízio (teste real, 29/11)
@@ -82,7 +82,7 @@ caiu na tela do QR e o robô saiu a cada 5,5 min (254 partidas) sem ninguém pod
 
 ### P2: Edição do config com o robô rodando
 
-1. WHEN o robô grava o estado THEN SHALL reler `conf/config.json` e preservar as chaves que não são `grupos`/`controle` escritas por fora durante a execução. (CFG-01)
+1. WHEN o robô grava o estado THEN SHALL reler `conf/config.json` do disco, gravar `grupos`/`controle` por cima e preservar as demais chaves como estão no disco, com gravação atômica (temporário + `replace`) mantendo dono e permissão; disco ilegível → grava o estado em memória e loga. (CFG-01, Saída 10 da spec #143)
 
 ### P1: Vigia entende a espera
 

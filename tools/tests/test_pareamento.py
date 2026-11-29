@@ -39,11 +39,12 @@ class TelaFalsa:
     """Estados da pagina real. `vincula_em`: instante em que o celular conclui o vinculo (estado vira logado)."""
 
     def __init__(self, relogio, estado=p.QR, valor=None, codigos=None, vincula_em=None, modal=False,
-                 modal_ao_avancar=0):
+                 modal_ao_avancar=0, timeouts=0):
         self.relogio = relogio
         self._estado = estado
         self.modal = modal                      # "Muitas tentativas incorretas" na tela
         self.modal_ao_avancar = modal_ao_avancar  # quantos Avancar seguintes abrem o modal (o codigo nao vem)
+        self.timeouts = timeouts                # quantas leituras do codigo estouram o tempo
         self.valor = valor          # o que o campo mostra depois de digitar (None = mascara do WhatsApp)
         self.codigos = list(codigos) if codigos is not None else None
         self.vincula_em = vincula_em
@@ -81,6 +82,9 @@ class TelaFalsa:
 
     def ler_codigo(self):
         self.acoes.append("ler_codigo")
+        if self.timeouts:                       # a pagina nao mostrou o codigo a tempo
+            self.timeouts -= 1
+            raise TimeoutError("WhatsApp Web sem tela conhecida em 30 s")
         if self.modal:                          # a tela real fica atras do modal: a espera pelo codigo estoura
             raise TimeoutError("WhatsApp Web sem tela conhecida em 30 s")
         self._estado = p.CODIGO
@@ -384,3 +388,36 @@ def test_qr_lido_durante_o_bloqueio_vincula(tmp_path):  # BLQ-03
     c.rodar()
     assert c.enviados == [MSG_BLOQUEIO_1300, "WhatsApp: vinculado de novo; captura retomada."]
     assert c.tela.acoes.count("avancar") == 1
+
+
+def _teto_gravado(tmp_path):
+    caminho = tmp_path / "pedidos.json"
+    return json.loads(caminho.read_text(encoding="utf-8")) if caminho.exists() else []
+
+
+def test_pedido_com_modal_nao_conta_no_teto(tmp_path):  # BLQ-02: pedido que falha (modal) fora do teto
+    c = Cenario(tmp_path, modal_ao_avancar=1, vincula_em=T0 + timedelta(minutes=65))
+    c.rodar()
+    assert _teto_gravado(tmp_path) == ["2026-11-27T16:00:00Z"]       # so o pedido das 13:00 (Brasilia)
+
+
+def test_pedido_com_timeout_nao_conta_no_teto_e_tenta_em_60_s(tmp_path, capsys):  # PAR-05: pedido falho fora
+    c = Cenario(tmp_path, timeouts=4, vincula_em=T0 + timedelta(minutes=6))
+    c.rodar()
+    assert pedidos_as(c.enviados) == ["12:04"]                        # 4 falhas, uma por minuto, depois o codigo
+    assert _teto_gravado(tmp_path) == ["2026-11-27T15:04:00Z"]
+    assert capsys.readouterr().out.count("tento de novo em 60 s") == 4
+
+
+@pytest.mark.parametrize("bloqueado", [False, True])
+def test_vinculo_pelo_qr_loga_e_manda_a_mensagem_neutra(tmp_path, capsys, bloqueado):  # PAR-03, BLQ-03
+    # sem numero (so o QR do VNC) ou com o bloqueio ativo: o QR lido no VNC vincula do mesmo jeito
+    if bloqueado:
+        c = Cenario(tmp_path, estado=p.NUMERO, modal=True, vincula_em=T0 + timedelta(minutes=20))
+    else:
+        c = Cenario(tmp_path, numero="", vincula_em=T0 + timedelta(minutes=20))
+    c.rodar()
+    assert c.enviados[-1] == "WhatsApp: vinculado de novo; captura retomada."
+    assert c.enviados.count("WhatsApp: vinculado de novo; captura retomada.") == 1
+    assert pedidos_as(c.enviados) == []                               # vinculou sem codigo
+    assert capsys.readouterr().out.splitlines()[-1] == "[sessao] vinculado"

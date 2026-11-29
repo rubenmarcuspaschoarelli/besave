@@ -25,6 +25,8 @@ Formato:
 """
 
 import json
+import os
+import stat
 from datetime import datetime
 
 from .storage import CONFIG_PATH
@@ -60,33 +62,67 @@ def carregar() -> dict:
 CHAVES_DO_ROBO = ("grupos", "controle")
 
 
-def _preservar_do_disco(estado: dict) -> None:
-    """Rele o config.json e traz para `estado` as chaves que nao sao do robo (CHAVES_DO_ROBO).
-
-    O estado em memoria regrava o arquivo inteiro: em 28/11 isso apagou o `pareamento.numero` escrito com o
-    robo rodando. Arquivo ausente ou ilegivel: grava o que esta em memoria, como antes.
-    """
+def _ler_disco() -> dict | None:
+    """O config.json como esta no disco; None se nao existe ou e ilegivel (com log)."""
+    if not ESTADO_PATH.exists():
+        return None
     try:
         with open(ESTADO_PATH, encoding="utf-8") as f:
             disco = json.load(f)
-    except (OSError, ValueError):
-        return
+    except (OSError, ValueError) as e:
+        print(f"[estado] {ESTADO_PATH.name} ilegivel no disco ({type(e).__name__}); gravo o estado em memoria.")
+        return None
     if not isinstance(disco, dict):
-        return
-    for chave, valor in disco.items():
-        if chave not in CHAVES_DO_ROBO:
-            estado[chave] = valor
+        print(f"[estado] {ESTADO_PATH.name} no disco nao e um objeto JSON; gravo o estado em memoria.")
+        return None
+    return disco
 
 
 def salvar(estado: dict) -> None:
-    """Grava o config.json (identado, UTF-8), preservando o que o operador editou por fora (BSV-67)."""
+    """
+    Grava o config.json (identado, UTF-8). Rele o arquivo do disco e grava so as chaves do robo (`grupos`,
+    `controle`) por cima; as demais ficam como estao no disco (BSV-67: em 28/11 o estado em memoria regravou
+    o arquivo inteiro e apagou o `pareamento.numero` escrito com o robo rodando). Disco ilegivel: grava o
+    estado em memoria, como antes. Gravacao atomica (temporario + replace), com o dono e a permissao do arquivo.
+    """
     ESTADO_PATH.parent.mkdir(parents=True, exist_ok=True)
-    _preservar_do_disco(estado)
+    disco = _ler_disco()
+    if disco is None:
+        dados = estado
+    else:
+        dados = dict(disco)
+        for chave in CHAVES_DO_ROBO:
+            if chave in estado:
+                dados[chave] = estado[chave]
+        for chave, valor in disco.items():      # a memoria passa a ver o que o operador escreveu
+            if chave not in CHAVES_DO_ROBO:
+                estado[chave] = valor
+    tmp = ESTADO_PATH.with_name(f"{ESTADO_PATH.name}.{os.getpid()}.tmp")
     try:
-        with open(ESTADO_PATH, "w", encoding="utf-8") as f:
-            json.dump(estado, f, ensure_ascii=False, indent=2)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dados, f, ensure_ascii=False, indent=2)
+        _copiar_dono_e_permissao(ESTADO_PATH, tmp)
+        os.replace(tmp, ESTADO_PATH)
     except Exception as e:  # noqa: BLE001
         print(f"[estado] Falha ao salvar {ESTADO_PATH.name}: {e}")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _copiar_dono_e_permissao(origem, destino) -> None:
+    """O config.json guarda credenciais (modo 600 na VPS): o arquivo novo herda modo e dono do antigo."""
+    try:
+        st = os.stat(origem)
+    except OSError:
+        return                                  # arquivo novo: o modo padrao do processo
+    os.chmod(destino, stat.S_IMODE(st.st_mode))
+    if hasattr(os, "chown"):
+        try:
+            os.chown(destino, st.st_uid, st.st_gid)
+        except OSError:
+            pass                                # sem privilegio para trocar o dono: fica o do processo
 
 
 def get_grupo(estado: dict, nome: str):
