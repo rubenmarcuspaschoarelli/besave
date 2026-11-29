@@ -19,14 +19,20 @@ vincular (QR, número ou código). Na tela de vincular:
    número de telefone", informa `pareamento.numero`, avança e manda o código de 8 caracteres pelo Telegram.
    O robô **fica vivo** esperando (batimento `fase: "pareamento"`, prazo de 15 min); o vigia não reinicia.
 3. **Sem `pareamento.numero`:** não clica em nada, avisa para ler o QR pela tela VNC `:2` e espera vivo.
+4. **Bloqueio do WhatsApp** (modal "Muitas tentativas incorretas", teste real de 29/11): o robô clica em OK e
+   fica `pareamento.bloqueio_min` (padrão 60) sem pedir código, ainda esperando vivo; o QR lido pelo VNC
+   continua valendo. Cada código novo invalida o anterior: digite só o último que chegou, dentro do "vale ate".
+5. **Logout no meio do rodízio:** se um grupo não abre porque a página virou a tela de login, o robô sai do
+   rodízio na hora (`[sessao] tela de login durante o rodizio`) e segue o mesmo fluxo (cópia, depois código).
 
 ### Mensagens novas no Telegram e o que fazer
 
 | mensagem | o que fazer |
 |---|---|
 | `WhatsApp: sessao perdida e restaurada da copia de DD/MM HH:MM (sem acao).` | nada; a captura seguiu. Conferir depois se algo desvinculou o aparelho. |
-| `WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (pedido as HH:MM, Brasilia).` | no celular do número configurado, seguir o caminho e digitar o código (vale ~10 min; vencido, o robô manda outro). |
-| `WhatsApp: vinculado de novo pelo codigo; captura retomada.` | nada. |
+| `WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (pedido as HH:MM, Brasilia; vale ate HH:MM; use so este, os anteriores nao valem mais).` | no celular do número configurado, seguir o caminho e digitar **este** código antes do "vale ate". Código vencido ou anterior conta como tentativa incorreta e leva ao bloqueio abaixo. |
+| `WhatsApp: vinculado de novo; captura retomada.` | nada (vale para o código e para o QR lido no VNC). |
+| `WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as HH:MM (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.` | esperar o horário (o robô pede sozinho) ou ler o QR pela tela VNC `:2`. |
 | `WhatsApp desconectado: limite de codigos atingido; proximo pedido as HH:MM (Brasilia).` | esperar o horário (no máximo 3 códigos por hora cheia e 12 por dia, hora de Brasília: o WhatsApp pode bloquear vínculo por excesso de tentativas), ou ler o QR pelo VNC. |
 | `WhatsApp desconectado e sem pareamento.numero no config: ler o QR pela tela VNC :2.` | abrir a tela VNC `:2` e ler o QR com o celular. |
 | `WhatsApp desconectado: o campo nao aceitou o numero do config (***1234); ler o QR pela tela VNC :2.` | a máscara do campo mudou e o robô não avançou (não pede mais código nesta partida): ler o QR pelo VNC `:2` e avisar para revisar `wa/pareamento.py`. |
@@ -38,12 +44,19 @@ O número nunca vai inteiro ao log nem ao Telegram (`***1234`); o código só va
 ### Chave `pareamento` no `conf/config.json`
 
 ```json
-"pareamento": { "numero": "5511987654321", "validade_min": 10 }
+"pareamento": { "numero": "5511987654321", "validade_min": 10, "bloqueio_min": 60 }
 ```
+
+**Edite o `conf/config.json` só com o robô parado** (`systemctl --user stop besave-captura-whatsapp`, editar,
+`start`). O robô guarda o estado em memória e regrava o arquivo a cada mensagem: em 28/11 isso apagou o
+`pareamento.numero` escrito com ele rodando. Desde então o robô relê o arquivo antes de gravar e preserva as
+chaves que não são `grupos`/`controle`, mas `grupos` e `controle` continuam sendo os da memória; parar antes é
+o caminho seguro.
 
 - `numero`: só dígitos, com DDI (formatação é ignorada). Vazio = nunca pede código; sempre o VNC.
 - `validade_min`: minutos até pedir outro código se o vínculo não acontecer (padrão 10). A página voltar ao QR
   ou ao campo do número também conta como vencido.
+- `bloqueio_min`: minutos sem pedir código depois do modal "Muitas tentativas incorretas" (padrão 60).
 - Forçar a leitura do QR pelo VNC: deixar `numero` vazio e reiniciar a unidade.
 - A contagem do teto fica em `conf/pareamento_pedidos.json` (fora do git); apagar zera o teto.
 

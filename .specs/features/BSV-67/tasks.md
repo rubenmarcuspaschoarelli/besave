@@ -136,7 +136,7 @@ T12 → T13
 **Tests**: `tools/tests/test_relogin_rodizio.py`, `tools/tests/test_sessao_whatsapp.py`
 **Gate**: `cd tools && pytest && ruff check vps/ tests/`
 
-### T13: Config editado com o robô rodando
+### T13: Config editado com o robô rodando ✅
 **What**: `estado.salvar` relê o `config.json` e preserva as chaves que não são `grupos`/`controle`; README: editar o config só com o robô parado, chave `bloqueio_min` e mensagens novas; `config.example.json`.
 **Where**: `tools/capture-chat-groups/wa/estado.py`, `tools/capture-chat-groups/README.md`, `tools/capture-chat-groups/conf/config.example.json`
 **Depends on**: T12

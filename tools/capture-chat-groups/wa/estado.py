@@ -56,9 +56,32 @@ def carregar() -> dict:
     return {"grupos": {}, "controle": {"ultimo_id_processado": 0}}
 
 
+# Chaves que o robo escreve durante a execucao; o resto do config.json e do operador (BSV-67).
+CHAVES_DO_ROBO = ("grupos", "controle")
+
+
+def _preservar_do_disco(estado: dict) -> None:
+    """Rele o config.json e traz para `estado` as chaves que nao sao do robo (CHAVES_DO_ROBO).
+
+    O estado em memoria regrava o arquivo inteiro: em 28/11 isso apagou o `pareamento.numero` escrito com o
+    robo rodando. Arquivo ausente ou ilegivel: grava o que esta em memoria, como antes.
+    """
+    try:
+        with open(ESTADO_PATH, encoding="utf-8") as f:
+            disco = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(disco, dict):
+        return
+    for chave, valor in disco.items():
+        if chave not in CHAVES_DO_ROBO:
+            estado[chave] = valor
+
+
 def salvar(estado: dict) -> None:
-    """Grava o config.json (identado, UTF-8)."""
+    """Grava o config.json (identado, UTF-8), preservando o que o operador editou por fora (BSV-67)."""
     ESTADO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _preservar_do_disco(estado)
     try:
         with open(ESTADO_PATH, "w", encoding="utf-8") as f:
             json.dump(estado, f, ensure_ascii=False, indent=2)
