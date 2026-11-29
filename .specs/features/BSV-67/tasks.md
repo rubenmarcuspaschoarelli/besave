@@ -20,6 +20,9 @@ T7 → T8
 ### Phase 6: Teste real, passo 1 (28/11)
 T9 → T10
 
+### Phase 7: Teste real, passo 3 (29/11)
+T11 → T12 → T13
+
 ```
 T1 → T2
 T2 → T3
@@ -30,6 +33,9 @@ T6 → T7
 T7 → T8
 T8 → T9
 T9 → T10
+T10 → T11
+T11 → T12
+T12 → T13
 ```
 
 ## Task Breakdown
@@ -113,6 +119,30 @@ T9 → T10
 **Reqs**: COP-02, COP-03
 **Tests**: `tools/tests/test_reinicio_whatsapp.py`
 **Gate**: WSL: `pytest tests/test_reinicio_whatsapp.py` (0 skip); Windows: `cd tools && pytest && ruff check vps/ tests/`
+
+### T11: Modal de tentativas incorretas, código que invalida o anterior e vínculo neutro ✅
+**What**: modal "Muitas tentativas incorretas" detectado antes e depois de cada pedido, OK clicado, bloqueio de `pareamento.bloqueio_min` (60) com aviso uma vez por bloqueio; mensagem do código com "vale ate" e "use so este"; `[sessao] vinculado` e mensagem neutra também pelo QR; `tela_de_login(page)`; fixture do modal reconstruída do print de 29/11 (DOM a confirmar) e página logada mínima.
+**Where**: `tools/capture-chat-groups/wa/{pareamento,sessao}.py`, `tools/tests/fixtures/whatsapp/`
+**Depends on**: T10
+**Reqs**: PAR-01, PAR-03, BLQ-01, BLQ-02, BLQ-03
+**Tests**: `tools/tests/test_pareamento.py`, `tools/tests/test_pareamento_pagina.py`, `tools/tests/test_sessao_whatsapp.py`
+**Gate**: `cd tools && pytest tests/test_pareamento.py tests/test_sessao_whatsapp.py && ruff check vps/ tests/`; Chromium: `pytest tests/test_pareamento_pagina.py`
+
+### T12: Logout no meio do rodízio
+**What**: timeout de `#side` no `abrir_grupo` com a tela de login na página → `[sessao] tela de login durante o rodizio`, sai do rodízio e entra no fluxo da partida (`sessao.entrar` com a página atual); resgate pendente depois.
+**Where**: `tools/capture-chat-groups/wa/{monitor,browser,sessao}.py`
+**Depends on**: T11
+**Reqs**: RLG-01, RLG-02
+**Tests**: `tools/tests/test_relogin_rodizio.py`, `tools/tests/test_sessao_whatsapp.py`
+**Gate**: `cd tools && pytest && ruff check vps/ tests/`
+
+### T13: Config editado com o robô rodando
+**What**: `estado.salvar` relê o `config.json` e preserva as chaves que não são `grupos`/`controle`; README: editar o config só com o robô parado, chave `bloqueio_min` e mensagens novas; `config.example.json`.
+**Where**: `tools/capture-chat-groups/wa/estado.py`, `tools/capture-chat-groups/README.md`, `tools/capture-chat-groups/conf/config.example.json`
+**Depends on**: T12
+**Reqs**: CFG-01, DOC-01
+**Tests**: `tools/tests/test_estado_config.py`
+**Gate**: `cd tools && pytest && ruff check vps/ tests/`
 
 ## Test Coverage Matrix
 

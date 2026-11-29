@@ -28,8 +28,13 @@ SEL_TELA_NUMERO = '[data-testid="link-device-phone-number-entry-screen"]'
 SEL_CAMPO = 'input[data-testid="phone-number-input"]'
 TEXTOS_AVANCAR = ("Avançar", "Next")
 SEL_CODIGO = '[data-testid="link-with-phone-number-code-cells"]'
+# Modal "Muitas tentativas incorretas" (teste real, 29/11), sobre a tela do numero, com um botao OK. Sem o DOM:
+# so o texto visivel do titulo, pt-BR; o texto en fica a confirmar na fixture (regra 8: nao inventado).
+TEXTOS_BLOQUEIO = ("Muitas tentativas incorretas",)
+TEXTOS_OK = ("OK",)
 
 LOGADO, QR, NUMERO, CODIGO = "logado", "qr", "numero", "codigo"
+TELAS_DE_LOGIN = (QR, NUMERO, CODIGO)
 
 ESPERA_TELA_S = 300          # o mesmo prazo de antes para o #pane-side
 ESPERA_ACAO_S = 30
@@ -37,11 +42,12 @@ INTERVALO_S = 5
 PRAZO_PAREAMENTO = timedelta(minutes=15)
 NOVA_TENTATIVA = timedelta(seconds=60)
 VALIDADE_PADRAO_MIN = 10
+BLOQUEIO_PADRAO_MIN = 60
 POR_HORA, POR_DIA = 3, 12
 BRASILIA = timezone(timedelta(hours=-3))      # offset fixo (CLAUDE.md regra 5)
 CAMINHO_PEDIDOS = Path(__file__).resolve().parent.parent / "conf" / "pareamento_pedidos.json"
 
-MSG_VINCULADO = "WhatsApp: vinculado de novo pelo codigo; captura retomada."
+MSG_VINCULADO = "WhatsApp: vinculado de novo; captura retomada."      # pelo codigo ou pelo QR
 MSG_SEM_NUMERO = "WhatsApp desconectado e sem pareamento.numero no config: ler o QR pela tela VNC :2."
 
 
@@ -67,10 +73,17 @@ def codigo_valido(bruto) -> str | None:
     return codigo if re.fullmatch(r"[A-Z0-9]{8}", codigo) else None
 
 
-def msg_codigo(codigo: str, pedido_em: datetime) -> str:
+def msg_codigo(codigo: str, pedido_em: datetime, validade: timedelta) -> str:
+    """Codigo novo invalida o anterior (teste real, 29/11: um codigo vencido contou como tentativa incorreta)."""
     return ("WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
             f"Conectar com numero de telefone e digite {codigo[:4]}-{codigo[4:]} "
-            f"(pedido as {hhmm_brasilia(pedido_em)}, Brasilia).")
+            f"(pedido as {hhmm_brasilia(pedido_em)}, Brasilia; vale ate {hhmm_brasilia(pedido_em + validade)}; "
+            "use so este, os anteriores nao valem mais).")
+
+
+def msg_bloqueio(proximo: datetime) -> str:
+    return (f"WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as "
+            f"{hhmm_brasilia(proximo)} (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.")
 
 
 def msg_numero_recusado(numero) -> str:
@@ -82,15 +95,25 @@ def msg_teto(proximo: datetime) -> str:
     return f"WhatsApp desconectado: limite de codigos atingido; proximo pedido as {hhmm_brasilia(proximo)} (Brasilia)."
 
 
-def ler_config(cfg) -> tuple[str, float]:
-    """(numero so com digitos, validade em minutos) do bloco `pareamento` do config.json."""
+def _minutos(bloco: dict, chave: str, padrao: float) -> float:
+    try:
+        valor = float(bloco.get(chave) or padrao)
+    except (TypeError, ValueError):
+        return padrao
+    return valor if valor > 0 else padrao
+
+
+def ler_config(cfg) -> tuple[str, float, float]:
+    """(numero so com digitos, validade e bloqueio em minutos) do bloco `pareamento` do config.json."""
     bloco = (cfg or {}).get("pareamento")
     bloco = bloco if isinstance(bloco, dict) else {}
-    try:
-        validade = float(bloco.get("validade_min") or VALIDADE_PADRAO_MIN)
-    except (TypeError, ValueError):
-        validade = VALIDADE_PADRAO_MIN
-    return so_digitos(bloco.get("numero")), validade if validade > 0 else VALIDADE_PADRAO_MIN
+    return (so_digitos(bloco.get("numero")), _minutos(bloco, "validade_min", VALIDADE_PADRAO_MIN),
+            _minutos(bloco, "bloqueio_min", BLOQUEIO_PADRAO_MIN))
+
+
+def tela_de_login(page) -> bool:
+    """A pagina mostra a tela de vincular (QR, numero ou codigo): a sessao caiu."""
+    return TelaWhatsApp(page).estado() in TELAS_DE_LOGIN
 
 
 # ------------------------------------------------------------------------------------------- teto
@@ -212,6 +235,19 @@ class TelaWhatsApp:
             raise RuntimeError("tela do numero sem o botao de avancar")
         botao.click()
 
+    def bloqueio(self) -> bool:
+        """Modal "Muitas tentativas incorretas" na tela."""
+        try:
+            return self._texto(self.page, TEXTOS_BLOQUEIO) is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def fechar_bloqueio(self) -> None:
+        botao = self._texto(self.page, TEXTOS_OK)
+        if botao is None:
+            raise RuntimeError("modal de tentativas incorretas sem o botao OK")
+        botao.click()
+
     def ler_codigo(self, timeout_s: float = ESPERA_ACAO_S) -> str | None:
         self.esperar(timeout_s, aceitar=(CODIGO,))
         return self.page.locator(SEL_CODIGO).first.get_attribute("data-link-code")
@@ -224,16 +260,18 @@ class Vinculo:
     """Espera viva ate a sessao abrir: pede codigos dentro do teto, ou so espera o QR pelo VNC sem numero."""
 
     def __init__(self, tela, numero: str, validade_min: float, teto: Teto, avisar, bater,
-                 relogio=agora_utc, dormir=time.sleep, intervalo_s: float = INTERVALO_S):
+                 relogio=agora_utc, dormir=time.sleep, intervalo_s: float = INTERVALO_S,
+                 bloqueio_min: float = BLOQUEIO_PADRAO_MIN):
         self.tela, self.numero, self.teto = tela, so_digitos(numero), teto
         self.validade = timedelta(minutes=validade_min)
+        self.bloqueio = timedelta(minutes=bloqueio_min)
+        self.bloqueado_ate = None      # modal "Muitas tentativas incorretas": sem pedir codigo ate la
         self.avisar, self.bater, self.relogio, self.dormir = avisar, bater, relogio, dormir
         self.intervalo_s = intervalo_s
         self.vnc = not self.numero
         self.pedido_em = None          # instante do codigo valido em tela
         self.espera_ate = None         # depois de falha da pagina, espera antes de tentar de novo
         self.teto_avisado = None
-        self.pediu = False
 
     def aguardar(self) -> None:
         if self.vnc:
@@ -242,12 +280,9 @@ class Vinculo:
         while True:
             agora = self.relogio()
             estado = self.tela.estado()
-            if estado == LOGADO:
-                if self.pediu:
-                    print("[sessao] vinculado pelo codigo")
-                    self.avisar(MSG_VINCULADO)
-                else:
-                    print("[sessao] sessao aberta pela tela (QR)")
+            if estado == LOGADO:                   # pelo codigo ou pelo QR do VNC (tambem durante o bloqueio)
+                print("[sessao] vinculado")
+                self.avisar(MSG_VINCULADO)
                 return
             self.bater()
             if not self.vnc and self._precisa_pedir(agora, estado):
@@ -261,15 +296,34 @@ class Vinculo:
             self.dormir(self.intervalo_s)
 
     def _precisa_pedir(self, agora: datetime, estado) -> bool:
+        if self.bloqueado_ate is not None and agora < self.bloqueado_ate:
+            return False
         if self.espera_ate is not None and agora < self.espera_ate:
             return False
         if self.pedido_em is None or estado in (QR, NUMERO):
             return True
         return agora - self.pedido_em >= self.validade
 
+    def _bloqueado(self, agora: datetime) -> bool:
+        """Modal de tentativas incorretas na tela: fecha (OK), sem pedir por `bloqueio_min` e avisa uma vez."""
+        if not self.tela.bloqueio():
+            return False
+        try:
+            self.tela.fechar_bloqueio()
+        except Exception as e:  # noqa: BLE001
+            print(f"[sessao] nao consegui fechar o modal de tentativas incorretas ({type(e).__name__}).")
+        self.bloqueado_ate = agora + self.bloqueio
+        self.pedido_em = None
+        print("[sessao] WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as "
+              f"{hhmm_brasilia(self.bloqueado_ate)} (Brasilia).")
+        self.avisar(msg_bloqueio(self.bloqueado_ate))
+        return True
+
     def _pedir(self, agora: datetime) -> None:
         self.pedido_em = None
         mascara = mascarar(self.numero)
+        if self._bloqueado(agora):                 # antes do pedido
+            return
         try:
             self.tela.abrir_numero()
             valor = self.tela.informar_numero(self.numero)
@@ -279,12 +333,15 @@ class Vinculo:
                 self.avisar(msg_numero_recusado(self.numero))
                 return
             self.teto.registrar(agora)
-            self.pediu = True
             self.tela.avancar()
             codigo = codigo_valido(self.tela.ler_codigo())
         except Exception as e:  # noqa: BLE001
+            if self._bloqueado(agora):             # o modal cobre a tela e a espera pelo codigo estoura
+                return
             print(f"[sessao] falha ao pedir o codigo para {mascara} ({type(e).__name__}); tento de novo em 60 s.")
             self.espera_ate = agora + NOVA_TENTATIVA
+            return
+        if self._bloqueado(agora):                 # depois do pedido
             return
         if codigo is None:
             print("[sessao] ERRO: codigo da pagina fora de 8 caracteres [A-Z0-9]; novo pedido.")
@@ -292,4 +349,4 @@ class Vinculo:
         self.pedido_em = agora
         self.teto_avisado = None
         print(f"[sessao] codigo pedido para {mascara} as {hhmm_brasilia(agora)} (Brasilia); enviado ao Telegram.")
-        self.avisar(msg_codigo(codigo, agora))
+        self.avisar(msg_codigo(codigo, agora, self.validade))

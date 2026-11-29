@@ -28,7 +28,8 @@ def _pagina_html(idioma):
     return (f'<!doctype html><html><head><meta charset="utf-8"></head><body><div id="raiz"></div>'
             f'<template id="t-qr">{_ler(f"qr_{idioma}.html")}</template>'
             f'<template id="t-numero">{numero}</template><template id="t-codigo">{codigo}</template>'
-            '<template id="t-logado"><div id="pane-side"></div></template></body></html>')
+            f'<template id="t-modal">{_ler("modal_bloqueio_pt.html")}</template>'
+            f'<template id="t-logado">{_ler("rodizio_logado.html")}</template></body></html>')
 
 
 @pytest.fixture(scope="module")
@@ -118,7 +119,11 @@ def test_vinculo_completo_e_ddi_duplicado_com_a_pagina(abrir, tmp_path):  # PAR-
 
     p.Vinculo(tela, NUMERO, 10, p.Teto(tmp_path / "a.json"), enviados.append, lambda: None,
               relogio=lambda: t[0], dormir=dormir).aguardar()
-    assert enviados == [p.msg_codigo("TESTE123", datetime(2026, 11, 27, 15, 0, tzinfo=UTC)), p.MSG_VINCULADO]
+    assert enviados == [
+        ("WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
+         "Conectar com numero de telefone e digite TEST-E123 (pedido as 12:00, Brasilia; vale ate 12:10; "
+         "use so este, os anteriores nao valem mais)."),
+        "WhatsApp: vinculado de novo; captura retomada."]
 
     page2, tela2 = abrir("pt", mascara="duplica")
     t2 = [datetime(2026, 11, 27, 15, 0, tzinfo=UTC)]
@@ -132,5 +137,48 @@ def test_vinculo_completo_e_ddi_duplicado_com_a_pagina(abrir, tmp_path):  # PAR-
     p.Vinculo(tela2, NUMERO, 10, p.Teto(tmp_path / "b.json"), enviados2.append, lambda: None,
               relogio=lambda: t2[0], dormir=dormir2).aguardar()
     assert enviados2 == [("WhatsApp desconectado: o campo nao aceitou o numero do config (***0000); "
-                         "ler o QR pela tela VNC :2.")]
+                         "ler o QR pela tela VNC :2."), "WhatsApp: vinculado de novo; captura retomada."]
     assert page2.evaluate("window.__avancos") == 0
+
+
+# --- BLQ-01 e RLG-01 com o Chromium (fixtures: modal reconstruido do print de 29/11; pagina logada minima) ---
+
+
+def test_modal_de_tentativas_incorretas_com_a_pagina(abrir):  # BLQ-01: texto visivel do titulo e botao OK
+    page, tela = abrir("pt", modalAoAvancar=True)
+    tela.abrir_numero()
+    tela.informar_numero(NUMERO)
+    assert not tela.bloqueio()
+    tela.avancar()
+    assert tela.bloqueio()
+    tela.fechar_bloqueio()
+    assert not tela.bloqueio()
+    assert page.evaluate("window.__oks") == 1
+    assert tela.estado() == p.NUMERO
+
+
+def test_vinculo_com_o_modal_na_pagina_nao_pede_de_novo(abrir, tmp_path):  # BLQ-01, BLQ-02
+    page, tela = abrir("pt", modalAoAvancar=True)
+    t = [datetime(2026, 11, 27, 15, 0, tzinfo=UTC)]
+    enviados = []
+
+    def dormir(s):
+        t[0] += timedelta(seconds=s)
+        if t[0] >= datetime(2026, 11, 27, 15, 30, tzinfo=UTC):
+            page.evaluate("document.getElementById('raiz').innerHTML = '<div id=\"pane-side\"></div>'")
+
+    p.Vinculo(tela, NUMERO, 10, p.Teto(tmp_path / "c.json"), enviados.append, lambda: None,
+              relogio=lambda: t[0], dormir=dormir, bloqueio_min=60).aguardar()
+    assert enviados == [
+        ("WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as 13:00 (Brasilia). "
+         "Para voltar ja: ler o QR pela tela VNC :2."),
+        "WhatsApp: vinculado de novo; captura retomada."]
+    assert page.evaluate("window.__avancos") == 1 and page.evaluate("window.__oks") == 1
+
+
+def test_tela_do_qr_no_meio_do_rodizio(abrir):  # RLG-01: os mesmos seletores da Saida 1
+    page, _ = abrir("pt", inicio="t-logado")
+    assert page.locator("#side").count() == 1
+    assert not p.tela_de_login(page)
+    page.evaluate("document.getElementById('raiz').innerHTML = document.getElementById('t-qr').innerHTML")
+    assert p.tela_de_login(page)

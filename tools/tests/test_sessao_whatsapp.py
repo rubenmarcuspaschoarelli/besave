@@ -50,12 +50,12 @@ class Mundo:
 
         return Tela()
 
-    def vinculo_de(self, tela, numero, validade, teto, avisar, bater):
+    def vinculo_de(self, tela, numero, validade, teto, avisar, bater, bloqueio_min=None):
         mundo = self
 
         class V:
             def aguardar(self_):
-                mundo.vinculos.append((numero, validade))
+                mundo.vinculos.append((numero, validade, bloqueio_min))
                 mundo.eventos.append("vinculo")
 
         return V()
@@ -113,7 +113,7 @@ def test_copia_ja_tentada_vai_direto_ao_codigo(tmp_path):  # RES-03
     m = Mundo(tmp_path, [pareamento.QR])
     m.entrar({"pareamento": {"numero": "+55 11 98765-0000", "validade_min": 10}})
     assert m.eventos == ["lancar:perdida", "vinculo"]
-    assert m.vinculos == [("5511987650000", 10)]
+    assert m.vinculos == [("5511987650000", 10, 60)]
     assert (tmp_path / "user_data" / "Default" / "sessao.txt").read_text(encoding="utf-8") == "perdida"
     assert not (tmp_path / "user_data.qr").exists()
 

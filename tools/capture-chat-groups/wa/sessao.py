@@ -86,6 +86,6 @@ def entrar(lancar, cfg, avisar, bater, raiz=RAIZ, agora=pareamento.agora_utc,
             avisar(msg_restaurada(data))
             return context, page
         print("[sessao] a copia tambem caiu na tela de login.")
-    numero, validade = pareamento.ler_config(cfg)
-    vinculo_de(tela, numero, validade, teto or pareamento.Teto(), avisar, bater).aguardar()
+    numero, validade, bloqueio = pareamento.ler_config(cfg)
+    vinculo_de(tela, numero, validade, teto or pareamento.Teto(), avisar, bater, bloqueio_min=bloqueio).aguardar()
     return context, page

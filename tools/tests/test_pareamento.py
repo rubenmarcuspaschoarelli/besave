@@ -38,9 +38,12 @@ class Relogio:
 class TelaFalsa:
     """Estados da pagina real. `vincula_em`: instante em que o celular conclui o vinculo (estado vira logado)."""
 
-    def __init__(self, relogio, estado=p.QR, valor=None, codigos=None, vincula_em=None):
+    def __init__(self, relogio, estado=p.QR, valor=None, codigos=None, vincula_em=None, modal=False,
+                 modal_ao_avancar=0):
         self.relogio = relogio
         self._estado = estado
+        self.modal = modal                      # "Muitas tentativas incorretas" na tela
+        self.modal_ao_avancar = modal_ao_avancar  # quantos Avancar seguintes abrem o modal (o codigo nao vem)
         self.valor = valor          # o que o campo mostra depois de digitar (None = mascara do WhatsApp)
         self.codigos = list(codigos) if codigos is not None else None
         self.vincula_em = vincula_em
@@ -65,15 +68,32 @@ class TelaFalsa:
 
     def avancar(self):
         self.acoes.append("avancar")
+        if self.modal_ao_avancar:
+            self.modal_ao_avancar -= 1
+            self.modal = True
+
+    def bloqueio(self):
+        return self.modal
+
+    def fechar_bloqueio(self):
+        self.acoes.append("ok")
+        self.modal = False
 
     def ler_codigo(self):
         self.acoes.append("ler_codigo")
+        if self.modal:                          # a tela real fica atras do modal: a espera pelo codigo estoura
+            raise TimeoutError("WhatsApp Web sem tela conhecida em 30 s")
         self._estado = p.CODIGO
         return self.codigos.pop(0) if self.codigos else codigo_da_fixture()
 
 
+def pedidos_as(enviados):
+    """Horario de cada mensagem de codigo, na ordem."""
+    return [re.search(r"\(pedido as (\d\d:\d\d), Brasilia;", m).group(1) for m in enviados if "digite" in m]
+
+
 class Cenario:
-    def __init__(self, tmp_path, numero=NUMERO, validade=10, **tela):
+    def __init__(self, tmp_path, numero=NUMERO, validade=10, bloqueio=60, **tela):
         self.relogio = Relogio()
         self.enviados: list[str] = []
         self.batidas: list[datetime] = []
@@ -81,7 +101,7 @@ class Cenario:
         self.tela = TelaFalsa(self.relogio, **tela)
         self.vinculo = p.Vinculo(self.tela, numero, validade, self.teto, self.enviados.append,
                                  lambda: self.batidas.append(self.relogio()), relogio=self.relogio,
-                                 dormir=self.relogio.dormir)
+                                 dormir=self.relogio.dormir, bloqueio_min=bloqueio)
 
     def rodar(self):
         self.vinculo.aguardar()
@@ -103,22 +123,24 @@ def test_codigo_da_fixture_vai_ao_telegram_com_a_mensagem_inteira(tmp_path, caps
     c.rodar()
     assert c.enviados == [
         ("WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
-         "Conectar com numero de telefone e digite TEST-E123 (pedido as 12:00, Brasilia)."),
-        "WhatsApp: vinculado de novo pelo codigo; captura retomada.",
+         "Conectar com numero de telefone e digite TEST-E123 (pedido as 12:00, Brasilia; vale ate 12:10; "
+         "use so este, os anteriores nao valem mais)."),
+        "WhatsApp: vinculado de novo; captura retomada.",
     ]
     assert c.tela.acoes == ["abrir_numero", "informar_numero", "avancar", "ler_codigo"]
     assert c.tela.digitado == [NUMERO]
     log = capsys.readouterr().out
     assert "***0000" in log
     assert NUMERO not in log and "TESTE123" not in log and "TEST-E123" not in log
-    assert "[sessao] vinculado pelo codigo" in log
+    assert "[sessao] vinculado\n" in log
     assert all(NUMERO not in m for m in c.enviados)
 
 
 def test_codigo_fora_do_formato_nao_vai_ao_telegram_e_pede_de_novo(tmp_path, capsys):  # PAR-01
     c = Cenario(tmp_path, codigos=["T,E,S,T", "A,B,C,D,E,F,G,H"], vincula_em=T0 + timedelta(minutes=2))
     c.rodar()
-    assert c.enviados[0].endswith("digite ABCD-EFGH (pedido as 12:00, Brasilia).")
+    assert c.enviados[0].endswith("digite ABCD-EFGH (pedido as 12:00, Brasilia; vale ate 12:10; "
+                                  "use so este, os anteriores nao valem mais).")
     assert len([m for m in c.enviados if "digite" in m]) == 1
     assert c.tela.acoes.count("avancar") == 2
     assert "ERRO: codigo da pagina" in capsys.readouterr().out
@@ -144,7 +166,7 @@ def test_campo_com_ddi_duplicado_nao_avanca_e_manda_o_vnc(tmp_path, capsys):  # 
     c.rodar()
     assert "avancar" not in c.tela.acoes
     assert c.enviados == [("WhatsApp desconectado: o campo nao aceitou o numero do config (***0000); "
-                          "ler o QR pela tela VNC :2.")]
+                          "ler o QR pela tela VNC :2."), "WhatsApp: vinculado de novo; captura retomada."]
     assert c.tela.acoes.count("informar_numero") == 1       # nao insiste nesta partida
     log = capsys.readouterr().out
     assert NUMERO not in log and "***0000" in log
@@ -181,9 +203,8 @@ def test_espera_viva_bate_a_cada_volta_com_fase_pareamento(tmp_path, monkeypatch
 def test_validade_passou_pede_outro(tmp_path):  # PAR-04
     c = Cenario(tmp_path, validade=10, vincula_em=T0 + timedelta(minutes=25))
     c.rodar()
-    pedidos = [m for m in c.enviados if "digite" in m]
-    assert [m[-28:] for m in pedidos] == ["(pedido as 12:00, Brasilia).", "(pedido as 12:10, Brasilia).",
-                                          "(pedido as 12:20, Brasilia)."]
+    assert pedidos_as(c.enviados) == ["12:00", "12:10",
+                                          "12:20"]
 
 
 @pytest.mark.parametrize("volta", [p.QR, p.NUMERO])
@@ -198,8 +219,7 @@ def test_pagina_voltou_ao_qr_ou_ao_numero_pede_outro_antes_da_validade(tmp_path,
 
     c.tela.estado = estado
     c.rodar()
-    pedidos = [m for m in c.enviados if "digite" in m]
-    assert [m[-28:] for m in pedidos] == ["(pedido as 12:00, Brasilia).", "(pedido as 12:02, Brasilia)."]
+    assert pedidos_as(c.enviados) == ["12:00", "12:02"]
 
 
 # --- PAR-05: teto ------------------------------------------------------------------------------------------
@@ -208,11 +228,11 @@ def test_pagina_voltou_ao_qr_ou_ao_numero_pede_outro_antes_da_validade(tmp_path,
 def test_quarto_pedido_na_mesma_hora_nao_sai_e_virou_a_hora_sai(tmp_path):  # PAR-05
     c = Cenario(tmp_path, validade=10, vincula_em=T0 + timedelta(minutes=65))
     c.rodar()
-    pedidos = [m for m in c.enviados if "digite" in m]
-    assert [m[-28:] for m in pedidos] == ["(pedido as 12:00, Brasilia).", "(pedido as 12:10, Brasilia).",
-                                          "(pedido as 12:20, Brasilia).", "(pedido as 13:00, Brasilia)."]
+    assert pedidos_as(c.enviados) == ["12:00", "12:10",
+                                          "12:20", "13:00"]
     assert c.enviados.count(
         "WhatsApp desconectado: limite de codigos atingido; proximo pedido as 13:00 (Brasilia).") == 1
+    pedidos = [m for m in c.enviados if "digite" in m]
     assert c.enviados.index(pedidos[2]) < c.enviados.index(
         "WhatsApp desconectado: limite de codigos atingido; proximo pedido as 13:00 (Brasilia).") < c.enviados.index(pedidos[3])
 
@@ -239,8 +259,8 @@ def test_decimo_terceiro_no_dia_nao_sai_e_avisa_a_meia_noite(tmp_path):  # PAR-0
             c.teto.registrar(T0 - timedelta(hours=4 - h) + timedelta(minutes=m))
     c.rodar()
     assert c.enviados[0] == "WhatsApp desconectado: limite de codigos atingido; proximo pedido as 00:00 (Brasilia)."
+    assert pedidos_as(c.enviados) == ["00:00"]
     pedidos = [m for m in c.enviados if "digite" in m]
-    assert [m[-28:] for m in pedidos] == ["(pedido as 00:00, Brasilia)."]
     assert c.enviados == [c.enviados[0], pedidos[0], p.MSG_VINCULADO]
 
 
@@ -256,14 +276,16 @@ def test_teto_sobrevive_a_partida_nova(tmp_path):  # PAR-05: o arquivo guarda a 
 def test_sem_numero_manda_o_vnc_uma_vez_sem_clicar_e_espera_viva(tmp_path):  # PAR-06
     c = Cenario(tmp_path, numero="", vincula_em=T0 + timedelta(hours=3))
     c.rodar()
-    assert c.enviados == ["WhatsApp desconectado e sem pareamento.numero no config: ler o QR pela tela VNC :2."]
+    assert c.enviados == ["WhatsApp desconectado e sem pareamento.numero no config: ler o QR pela tela VNC :2.",
+                          "WhatsApp: vinculado de novo; captura retomada."]     # QR do VNC: mensagem neutra
     assert c.tela.acoes == []
     assert len(c.batidas) == 3 * 3600 // p.INTERVALO_S
 
 
 @pytest.mark.parametrize("cfg, esperado", [
-    ({}, ("", 10)), ({"pareamento": {"numero": "", "validade_min": 10}}, ("", 10)),
-    ({"pareamento": {"numero": "+55 (11) 98765-0000", "validade_min": 7}}, (NUMERO, 7)),
+    ({}, ("", 10, 60)), ({"pareamento": {"numero": "", "validade_min": 10}}, ("", 10, 60)),
+    ({"pareamento": {"numero": "+55 (11) 98765-0000", "validade_min": 7, "bloqueio_min": 30}}, (NUMERO, 7, 30)),
+    ({"pareamento": {"bloqueio_min": 0}}, ("", 10, 60)),
 ])
 def test_ler_config(cfg, esperado):
     assert p.ler_config(cfg) == esperado
@@ -312,3 +334,53 @@ def test_nenhuma_tela_em_5_min_levanta_timeout():  # TEL-02
     with pytest.raises(TimeoutError):
         tela.esperar()
     assert t[0] == 300
+
+
+# --- BLQ-01..03 (teste real, 29/11): modal "Muitas tentativas incorretas" ------------------------------------
+
+MSG_BLOQUEIO_1300 = ("WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as 13:00 "
+                     "(Brasilia). Para voltar ja: ler o QR pela tela VNC :2.")
+
+
+def test_modal_depois_do_pedido_clica_ok_e_para_de_pedir_por_60_min(tmp_path, capsys):  # BLQ-01, BLQ-02
+    c = Cenario(tmp_path, modal_ao_avancar=1, vincula_em=T0 + timedelta(minutes=65))
+    c.rodar()
+    assert c.enviados[0] == MSG_BLOQUEIO_1300                 # uma vez por bloqueio, mensagem inteira
+    assert c.enviados.count(MSG_BLOQUEIO_1300) == 1
+    assert c.tela.acoes[:5] == ["abrir_numero", "informar_numero", "avancar", "ler_codigo", "ok"]
+    assert pedidos_as(c.enviados) == ["13:00"]                # nenhum pedido antes de 60 min
+    assert c.tela.acoes.count("avancar") == 2
+    assert c.enviados[-1] == "WhatsApp: vinculado de novo; captura retomada."
+    # espera viva durante o bloqueio: batimento a cada volta, sem sair do processo
+    assert len(c.batidas) == 65 * 60 // p.INTERVALO_S
+    assert "TimeoutError" not in capsys.readouterr().out
+
+
+def test_modal_ja_na_tela_antes_do_pedido_nao_pede(tmp_path):  # BLQ-01: antes de cada pedido
+    c = Cenario(tmp_path, estado=p.NUMERO, modal=True, vincula_em=T0 + timedelta(minutes=10))
+    c.rodar()
+    assert c.tela.acoes == ["ok"]
+    assert c.enviados == [MSG_BLOQUEIO_1300, "WhatsApp: vinculado de novo; captura retomada."]
+    assert not (tmp_path / "pedidos.json").exists()
+
+
+def test_bloqueio_vem_do_config(tmp_path):  # BLQ-02: pareamento.bloqueio_min
+    c = Cenario(tmp_path, bloqueio=20, modal_ao_avancar=1, vincula_em=T0 + timedelta(minutes=25))
+    c.rodar()
+    assert c.enviados[0] == ("WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as "
+                             "12:20 (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.")
+    assert pedidos_as(c.enviados) == ["12:20"]
+
+
+def test_novo_bloqueio_avisa_de_novo(tmp_path):  # BLQ-02: uma mensagem POR bloqueio
+    c = Cenario(tmp_path, bloqueio=20, modal_ao_avancar=2, vincula_em=T0 + timedelta(minutes=45))
+    c.rodar()
+    bloqueios = [m for m in c.enviados if m.startswith("WhatsApp bloqueou")]
+    assert [m.split("proximo pedido as ")[1][:5] for m in bloqueios] == ["12:20", "12:40"]
+
+
+def test_qr_lido_durante_o_bloqueio_vincula(tmp_path):  # BLQ-03
+    c = Cenario(tmp_path, modal_ao_avancar=1, vincula_em=T0 + timedelta(minutes=7))
+    c.rodar()
+    assert c.enviados == [MSG_BLOQUEIO_1300, "WhatsApp: vinculado de novo; captura retomada."]
+    assert c.tela.acoes.count("avancar") == 1

@@ -61,13 +61,28 @@ caiu na tela do QR e o robô saiu a cada 5,5 min (254 partidas) sem ninguém pod
 
 ### P1: Código de pareamento pelo Telegram ⭐ MVP
 
-1. WHEN sem sessão AND `pareamento.numero` preenchido THEN o robô SHALL abrir a tela do número, limpar o campo, digitar `+` e os dígitos, conferir os dígitos do `value`, avançar, ler `data-link-code` (8 `[A-Z0-9]`) e mandar `WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (pedido as HH:MM, Brasilia).` (PAR-01)
+1. WHEN sem sessão AND `pareamento.numero` preenchido THEN o robô SHALL abrir a tela do número, limpar o campo, digitar `+` e os dígitos, conferir os dígitos do `value`, avançar, ler `data-link-code` (8 `[A-Z0-9]`) e mandar `WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (pedido as HH:MM, Brasilia; vale ate HH:MM; use so este, os anteriores nao valem mais).`, com "vale ate" = pedido + `validade_min` (PAR-01; texto do teste real de 29/11: código novo invalida o anterior)
 2. WHEN os dígitos do campo divergem do config THEN o robô SHALL não avançar, logar sem o número e mandar `WhatsApp desconectado: o campo nao aceitou o numero do config (***1234); ler o QR pela tela VNC :2.` (PAR-02, revisão do arquiteto)
-3. WHILE espera o vínculo THEN o robô SHALL ficar vivo, gravar batimento `fase: "pareamento"` com prazo de 15 min a cada volta e, quando `#pane-side` aparecer, logar `[sessao] vinculado pelo codigo` e mandar `WhatsApp: vinculado de novo pelo codigo; captura retomada.` (PAR-03)
+3. WHILE espera o vínculo THEN o robô SHALL ficar vivo, gravar batimento `fase: "pareamento"` com prazo de 15 min a cada volta e, quando `#pane-side` aparecer, logar `[sessao] vinculado` e mandar `WhatsApp: vinculado de novo; captura retomada.`, pelo código ou pelo QR (PAR-03; mensagem neutra, 29/11)
 4. WHEN o código expira (página voltou ao QR ou ao número, ou passou `pareamento.validade_min`, padrão 10) THEN o robô SHALL pedir outro. (PAR-04)
 5. WHEN já houve 3 pedidos na hora ou 12 no dia THEN o robô SHALL não pedir, mandar uma vez `WhatsApp desconectado: limite de codigos atingido; proximo pedido as HH:MM (Brasilia).` e pedir de novo a partir do próximo horário. (PAR-05)
 6. WHEN `pareamento.numero` está vazio THEN o robô SHALL mandar uma vez por partida `WhatsApp desconectado e sem pareamento.numero no config: ler o QR pela tela VNC :2.`, não clicar em nada e esperar vivo como em PAR-03. (PAR-06)
 7. WHEN qualquer log ou mensagem cita o número THEN SHALL mostrar só `***` + 4 últimos dígitos; o código não vai ao log. (PAR-07)
+
+### P1: Bloqueio por tentativas incorretas (teste real, 29/11)
+
+1. WHEN o modal "Muitas tentativas incorretas" (texto visível do título, pt-BR; en a confirmar na fixture) está na tela antes ou depois de um pedido de código THEN o robô SHALL clicar em OK e entrar em bloqueio. (BLQ-01)
+2. WHILE em bloqueio THEN o robô SHALL não pedir código por `pareamento.bloqueio_min` (padrão 60), seguir na espera viva com batimento `fase: "pareamento"` e mandar uma vez por bloqueio `WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as HH:MM (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.` (BLQ-02)
+3. WHEN o QR é lido durante o bloqueio THEN o robô SHALL vincular como em PAR-03. (BLQ-03)
+
+### P1: Logout no meio do rodízio (teste real, 29/11)
+
+1. WHEN `abrir_grupo` falha por timeout de `#side` AND a página mostra a tela de login (seletores de TEL-01) THEN o robô SHALL logar `[sessao] tela de login durante o rodizio`, sair do rodízio e entrar no fluxo da partida (cópia não tentada → restaura; senão, código), sem esperar o batimento vencer. (RLG-01)
+2. WHEN o timeout de `#side` acontece com a sessão aberta THEN o robô SHALL seguir como hoje (falha do grupo). (RLG-02)
+
+### P2: Edição do config com o robô rodando
+
+1. WHEN o robô grava o estado THEN SHALL reler `conf/config.json` e preservar as chaves que não são `grupos`/`controle` escritas por fora durante a execução. (CFG-01)
 
 ### P1: Vigia entende a espera
 
@@ -105,6 +120,12 @@ caiu na tela do QR e o robô saiu a cada 5,5 min (254 partidas) sem ninguém pod
 | PAR-05 | Código de pareamento | Execute | Pending |
 | PAR-06 | Código de pareamento | Execute | Pending |
 | PAR-07 | Código de pareamento | Execute | Pending |
+| BLQ-01 | Bloqueio por tentativas | Execute | Pending |
+| BLQ-02 | Bloqueio por tentativas | Execute | Pending |
+| BLQ-03 | Bloqueio por tentativas | Execute | Pending |
+| RLG-01 | Logout no rodízio | Execute | Pending |
+| RLG-02 | Logout no rodízio | Execute | Pending |
+| CFG-01 | Edição do config | Execute | Pending |
 | FIX-01 | Fixtures | Execute | Pending |
 | RES-01 | Restaurar a sessão | Execute | Pending |
 | RES-02 | Restaurar a sessão | Execute | Pending |
