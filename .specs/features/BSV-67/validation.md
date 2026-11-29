@@ -1,16 +1,159 @@
 # BSV-67 — Validation
 
 **Verdict**: PASS
-**Result**: PASS (ciclo 6)
+**Result**: PASS (ciclo 8)
 
 - **Verificou:** Verifier sub-agente independente (autor ≠ verificador). Não alterou código nem testes.
-- **Ciclo 6** (28/11/2026): delta `ce24c45..7b0c13c` em `tools/` (T10). Corrige o D1 do ciclo 5: nos dois `awk` de
-  `tools/vps/reiniciar_whatsapp.sh` (passo 2, `:58`, e `processos_do_perfil`, `:83-92`) o perfil entra pelo
-  ambiente (`P="$PERFIL" awk 'BEGIN { p = ENVIRON["P"] } …'`), fora do argv. Entram dois testes com o `ps` real,
-  só em Linux (`tools/tests/test_reinicio_whatsapp.py:409-439`); rodam no WSL e no job `tools` do CI
-  (ubuntu-latest).
-- **Histórico:** ciclo 5 reprovado (D1, `awk` casava a si mesmo); ciclo 4 aprovado; ciclo 3 reprovado (M45);
-  ciclo 2 aprovado; ciclo 1 reprovado (M19).
+- **Ciclo 8** (29/11/2026): delta `75edf97..437af49` (T15). Só testes e `tasks.md`: a opção `codigo_sob_modal` na
+  `TelaFalsa` e o teste `test_modal_depois_de_um_codigo_lido_nao_manda_o_codigo`
+  (`tools/tests/test_pareamento.py:427-432`). Fecha a L1 do ciclo 7 (M68b). Nenhum código de produção mudou.
+- **Histórico:** ciclo 7 reprovado (M68b); ciclo 6 aprovado; ciclo 5 reprovado (D1); ciclo 4 aprovado; ciclo 3
+  reprovado (M45); ciclo 2 aprovado; ciclo 1 reprovado (M19).
+
+## Ciclo 8 — evidência
+
+| critério | evidência | confere? |
+|---|---|---|
+| Modal conferido **depois** de um pedido que devolveu código (Saída 3, BLQ-01) | `test_pareamento.py:427-432`: ações `["abrir_numero","informar_numero","avancar","ler_codigo","ok"]`, `enviados == [MSG_BLOQUEIO_1300, "WhatsApp: vinculado de novo; captura retomada."]` (a mensagem de bloqueio inteira está em `:346-347`), nenhum código, teto vazio. Código `wa/pareamento.py:343` | sim |
+
+## Ciclo 8 — gates
+
+| gate | onde | resultado |
+|---|---|---|
+| `python -m pytest -q -p no:cacheprovider` (de `tools/`) | Windows | **952 passed, 48 skipped**, 257 s (+1 = o teste novo) |
+| `pytest tests/test_pareamento.py` | Windows | 41 passed |
+| `pytest -rs tests/test_pareamento.py` (`--basetemp=/tmp/bsv67-ver8`) | WSL | 41 passed |
+| `python -m ruff check vps/ tests/` | Windows | All checks passed |
+
+## Ciclo 8 — sensor de discriminação
+
+Worktree descartável do `437af49` (removido ao fim); `tests/test_pareamento.py` inteiro por mutante, com teto de
+300 s por execução.
+
+| # | mutante | resultado | teste que matou |
+|---|---|---|---|
+| M68b | sem checar o modal depois de um pedido que devolveu código | **morto** | `test_modal_depois_de_um_codigo_lido_nao_manda_o_codigo` |
+| M59 | não clicar OK | morto | `test_modal_depois_do_pedido_clica_ok_e_para_de_pedir_por_60_min` |
+| M66 | teto conta o pedido com modal/timeout | morto | `test_pedido_com_modal_nao_conta_no_teto` |
+| M68a | sem checar o modal no erro do pedido | morto | `test_modal_depois_do_pedido_clica_ok_e_para_de_pedir_por_60_min` |
+
+**Ciclo 8: 4 injetados, 4 mortos, 0 sobreviventes.** O M69 do ciclo 7 continua aceito (fora do comportamento
+exigido). Árvore real: só este `validation.md` alterado, antes e depois.
+
+## Lacunas restantes (nenhuma bloqueia)
+
+1. Risco do ciclo 7: `fechar_bloqueio` clica no primeiro `OK` da página inteira; o DOM do modal está a confirmar
+   e não há texto en. Conferir no passo 3 real e, se houver `role="dialog"`, restringir a busca ao diálogo.
+2. L2 (`TimeoutStartSec=300`) e L5 seguem como antes.
+3. **Bloqueia o merge (dono, inst1, branch da PR):** o passo 3 real refeito com esta versão.
+
+---
+
+# Histórico — ciclo 7 (`7b0c13c..75edf97`, veredito do ciclo: reprovado)
+
+## Ciclo 7 — evidência por critério (lista nova da spec do dono)
+
+Mensagens comparadas inteiras (lição 14) salvo onde indicado.
+
+| critério | evidência (teste → asserção) | confere? |
+|---|---|---|
+| Modal → clica `OK`, nenhum pedido por 60 min (relógio simulado), mensagem inteira uma vez; 61 min → pede | `tools/tests/test_pareamento.py:349-360`: `enviados[0] == "WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as 13:00 (Brasilia). Para voltar ja: ler o QR pela tela VNC :2."`, `count == 1`, ações `[…, "ler_codigo", "ok"]`, único pedido às 13:00, batidas a cada volta, sem `TimeoutError` no log. Código `wa/pareamento.py:307-321,325,338` | sim. O pedido sai em exatamente 60 min (`agora < bloqueado_ate`), o que cumpre "nenhum por 60 min; 61 → pede" |
+| Modal já na tela antes do pedido | `test_pareamento.py:363-368` (ações `["ok"]`, nada no teto) | sim |
+| Modal **depois** de um pedido que devolveu código | código `pareamento.py:343`; **sem teste** (M68b sobrevive) | **não (L1)** |
+| `bloqueio_min` do config; novo bloqueio avisa de novo | `test_pareamento.py:371-384`, `:294` (`bloqueio_min` 30; 0 → 60) | sim |
+| QR durante o bloqueio → `[sessao] vinculado` | `test_pareamento.py:386-391`; `:413-423` parametrizado `[sem número, com bloqueio]`: última linha do log `[sessao] vinculado`, última mensagem `WhatsApp: vinculado de novo; captura retomada.`, uma vez, sem pedido | sim |
+| Mensagem do código com "vale ate" e "use so este", inteira | `test_pareamento.py:125-138` (`…digite TEST-E123 (pedido as 12:00, Brasilia; vale ate 12:10; use so este, os anteriores nao valem mais).`); com Chromium `tools/tests/test_pareamento_pagina.py:110-124` | sim (`pareamento.py:76-81`) |
+| Vínculo pelo QR → mensagem neutra | `test_pareamento.py:280-286` (VNC sem número) e `:413-423` | sim |
+| Pedido que falha (timeout, modal) não conta no teto | `test_pareamento.py:398-411`: teto gravado só com o pedido que mostrou código; 4 timeouts, 4 × "tento de novo em 60 s" | sim. "Código fora do formato conta" (`pareamento.py:345-347`) é decisão do autor; a spec não lista esse caso entre as falhas, e a premissa do spec.md desde o ciclo 1 diz que conta. Aceito |
+| Modal com o Chromium (fixture reconstruída do print) | `test_pareamento_pagina.py:147-176`: título detectado, OK clicado (`__oks == 1`), 1 avanço só, mensagens inteiras | sim. DOM a confirmar (fixture marcada) |
+| Rodízio: 1º grupo abre, no 2º a página vira a tela do QR → fluxo de sessão sem esperar o batimento | `tools/tests/test_relogin_rodizio.py:117-127`: `["abrir:g1@p1","abrir:g2@p1","reentrar@p1"]`, rodízio segue na página nova, `cfg` repassado, fase `pareamento` e depois `resgate`, log `[sessao] tela de login durante o rodizio`. Código `wa/monitor.py:1030-1038,1345-1362` | sim |
+| Timeout de `#side` sem tela de login → próximo grupo | `test_relogin_rodizio.py:130-135` | sim |
+| Mesmos seletores da Saída 1 no rodízio | `test_pareamento_pagina.py:179-184` (`tela_de_login` falso na página logada, verdadeiro na tela do QR real) | sim |
+| `estado.salvar` com `pareamento` gravado por fora depois do `carregar` → sobrevive; `grupos`/`controle` da memória | `tools/tests/test_estado_config.py:35-54`. Código `wa/estado.py:81-111` | sim |
+| Disco ilegível → grava como hoje e loga (Saída 10) | `test_estado_config.py:57-64`: log inteiro `[estado] config.json ilegivel no disco (JSONDecodeError); gravo o estado em memoria.` | sim |
+| Gravação atômica, mantendo modo e dono | `test_estado_config.py:67-87` (um `replace`, sem sobra, falha não estraga); `:90-96` modo 600 e uid, só Linux (rodou no WSL) | sim |
+| README e `config.example.json` com `bloqueio_min`; editar com o robô parado | `capture-chat-groups/README.md:22-23,35,47,59`; `conf/config.example.json:34-35` | sim |
+| Mutantes da spec (8) | abaixo | mortos |
+
+## Ciclo 7 — gates
+
+| gate | onde | resultado |
+|---|---|---|
+| `python -m pytest -q -p no:cacheprovider` (de `tools/`) | Windows | **951 passed, 48 skipped**, 265 s |
+| `python -m ruff check vps/ tests/` | Windows | All checks passed |
+| `shellcheck vps/*.sh` | Windows | rc 0 |
+| `python -m unittest discover -s tests` (de `tools/capture-chat-groups`) | Windows | OK |
+| `pytest tests/test_pareamento_pagina.py`, Playwright 1.61.0 + Chromium real | Windows (venv de teste) | **14 passed** |
+| `pytest -rs` vigia, vigia_robos, reinício, sessão, pareamento, relogin, estado (`--basetemp=/tmp/bsv67-ver7`) | WSL | **152 passed, 0 skipped** |
+
+## Ciclo 7 — sensor de discriminação
+
+Worktree descartável do `75edf97` (removido ao fim). Cada execução de pytest com teto de 300 s (`subprocess`,
+`timeout`) e o lote inteiro sob `timeout`. O mutante de permissão rodou no WSL com `--basetemp` em `/tmp`
+(lição 32). Nenhum mutante travou: a trava de 30 chamadas do teste do rodízio fez o M62 falhar em 0,4 s.
+
+| # | mutante | resultado | teste que matou |
+|---|---|---|---|
+| M01 | **tirar o teto de códigos** | morto | `test_quarto_pedido_na_mesma_hora_nao_sai_e_virou_a_hora_sai` |
+| M04 | **`>` → `>=` no RSS** | morto | `test_rss_no_limite_ou_abaixo_nao_dispara[2500]` |
+| M05 | **copiar sem `Grupo aberto`** | morto | `test_sem_grupo_aberto_na_partida_parada_nao_copia` |
+| M59 | **não clicar OK** | morto | `test_modal_depois_do_pedido_clica_ok_e_para_de_pedir_por_60_min` |
+| M60 | **bloqueio de 0 min** | morto | idem |
+| M61 | **mensagem antiga do código** | morto | `test_codigo_da_fixture_vai_ao_telegram_com_a_mensagem_inteira` |
+| M62 | **não checar login no timeout de `#side`** | morto | `test_tela_do_qr_no_meio_do_rodizio_entra_no_fluxo_na_hora` |
+| M63 | **`salvar` sem reler o disco** | morto (Windows e WSL) | `test_chave_escrita_por_fora_sobrevive_ao_salvar` |
+| M64 | aviso de bloqueio repetido a cada volta | morto | `test_modal_depois_do_pedido_clica_ok_e_para_de_pedir_por_60_min` |
+| M65 | vínculo pelo QR sem mensagem | morto | `test_campo_com_ddi_duplicado_nao_avanca_e_manda_o_vnc` |
+| M66 | teto conta o pedido com modal/timeout | morto | `test_pedido_com_modal_nao_conta_no_teto` |
+| M67 | sem `chmod` no temporário | morto (WSL) | `test_permissao_do_config_e_mantida` |
+| M68a | sem checar o modal no erro do pedido (espera pelo código estoura) | morto | `test_modal_depois_do_pedido_clica_ok_e_para_de_pedir_por_60_min` |
+| M68b | **sem checar o modal depois de um pedido que devolveu código** (`pareamento.py:343`) | **SOBREVIVEU** (40 passed) | — |
+| M68c | sem checar o modal antes do pedido | morto | `test_modal_ja_na_tela_antes_do_pedido_nao_pede` |
+| M69 | consultar a tela de login em qualquer erro, não só no `#side` (anotado pelo autor) | sobreviveu: **aceito, fora do exigido** | — |
+| M71 | segue o rodízio (g3) antes de reentrar | morto | `test_tela_do_qr_no_meio_do_rodizio_entra_no_fluxo_na_hora` |
+| M72 | `grupos`/`controle` vêm do disco | morto | `test_chave_escrita_por_fora_sobrevive_ao_salvar` |
+| M73 | sem resgate depois de reentrar | morto | `test_tela_do_qr_no_meio_do_rodizio_entra_no_fluxo_na_hora` |
+| M74 | `bloqueio_min` do config ignorado | morto | `test_ler_config[cfg2-esperado2]` |
+| M75 | não clicar OK, com o Chromium | morto | `test_vinculo_com_o_modal_na_pagina_nao_pede_de_novo` |
+| M28 | aviso de teto a cada volta (regressão) | morto | `test_quarto_pedido_na_mesma_hora_nao_sai_e_virou_a_hora_sai` |
+
+**Ciclo 7: 22 injetados, 20 mortos, 2 sobreviventes (M68b reprova; M69 aceito).** Árvore real: `git status
+--porcelain` limpo antes e depois do sensor; só este `validation.md` muda ao fim.
+
+- **M68b não é equivalente.** Se a página devolver o código com o modal por cima, o código atual fecha o modal,
+  bloqueia e não manda código nem conta no teto. Com o mutante, o código vai ao Telegram, conta no teto, o
+  `pedido_em` segura novos pedidos por `validade_min` e o bloqueio só é visto no pedido seguinte (10 min depois,
+  com o aviso atrasado). No teste real de 29/11 o modal veio no lugar do código, o caminho do erro (M68a, morto).
+  O cenário do M68b não foi observado, mas a spec manda conferir depois de cada pedido, e o código implementa a
+  checagem sem teste.
+- **M69 aceito.** A Saída 9 define o gatilho mínimo ("quando falha por timeout de `#side`, confere a tela de
+  login; não é → segue como hoje"). Ela não proíbe conferir em outros erros. Com o mutante, um erro de outro tipo
+  com a tela de login à vista também leva ao fluxo de sessão, o que é o resultado desejado. Sem a tela de login,
+  segue igual. O custo é contar 4 seletores numa página já com erro, protegido por `try`. Não vejo efeito que a
+  spec vete. Registro como sobrevivente fora do comportamento exigido, não como lacuna.
+
+## Ciclo 7 — lacunas
+
+1. **L1 (motivo do FAIL):** `tools/tests/test_pareamento.py`: falta um caso em que o `Avançar` abre o modal **e**
+   `ler_codigo` devolve um código (modal por cima da tela do código). Esperado: ações com `"ok"`, só a mensagem de
+   bloqueio (inteira), nenhuma mensagem de código, teto vazio. Mata o M68b. No `TelaFalsa`, por exemplo, uma
+   opção que deixa `ler_codigo` devolver o código mesmo com `modal=True`.
+2. **Risco (não bloqueia):** `fechar_bloqueio` procura `OK` na página inteira (`get_by_text("OK", exact=True)`,
+   o primeiro). No DOM real outro `OK` pode vir antes do botão do modal. A fixture é reconstruída do print (DOM a
+   confirmar) e o texto en não existe: modal em inglês não é detectado (a spec aceita "a confirmar"). Conferir no
+   passo 3 real e, se o DOM tiver `role="dialog"`, restringir a busca ao diálogo.
+3. L2 (`TimeoutStartSec=300`) e L5 seguem como no ciclo 6.
+4. **Bloqueia o merge (dono, inst1, branch da PR):** o passo 3 real refeito com esta versão (logout no rodízio
+   detectado em até 1 volta; modal, se aparecer, vale como prova da Saída 3).
+
+## Lições propostas (ciclo 7)
+
+- Checagem em vários pontos ("antes e depois") precisa de um teste por ponto; um simulador que só produz o
+  caminho observado (modal no lugar do código) deixa os outros pontos sem prova.
+
+---
+
+# Histórico — ciclo 6 (`ce24c45..7b0c13c`, veredito do ciclo: aprovado)
 
 ## Ciclo 6 — prova com o `ps` real (WSL, sem Chromium; mesma extração da função do HEAD do ciclo 5)
 
