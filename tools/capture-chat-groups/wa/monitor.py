@@ -1027,6 +1027,17 @@ def _browser_morreu(page, erro) -> bool:
         return True                      # nem responder ele responde mais
 
 
+def _sessao_caiu(page, erro) -> bool:
+    """Timeout esperando o `#side` com a tela de vincular na pagina: logout no meio do rodizio (BSV-67, 29/11).
+    Os mesmos seletores da tela de login da partida (wa/pareamento.py)."""
+    if "#side" not in str(erro):
+        return False
+    try:
+        return pareamento.tela_de_login(page)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _relatar_bloqueio(page):
     """
     Diz no log POR QUE a volta ficou cega, em vez de deixar so o 'Call log' do
@@ -1223,8 +1234,11 @@ def captura_msg_whatsapp(
         try:
             # Sem sessao, a espera do vinculo pelo codigo bate com fase "pareamento" e prazo de 15 min (BSV-67).
             dorme = (pareamento.PRAZO_PAREAMENTO - batimento_mod.PRAZO).total_seconds()
-            context, page = browser.abrir_whatsapp(
-                pw, headless=headless, cfg=estado, bater=lambda: batimento.bater("pareamento", dorme_s=dorme))
+
+            def bater_pareamento():
+                batimento.bater("pareamento", dorme_s=dorme)
+
+            context, page = browser.abrir_whatsapp(pw, headless=headless, cfg=estado, bater=bater_pareamento)
             hoje_0h = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
 
             # --- Fase 1: arranque por grupo (sweep / today / catch-up / baseline) ---
@@ -1306,6 +1320,7 @@ def captura_msg_whatsapp(
 
                 falhas_na_volta = 0
                 banco_fora = None
+                sessao_caiu = False
                 abriu_grupo = {}
                 for nome in nomes_grupos:
                     try:
@@ -1327,10 +1342,24 @@ def captura_msg_whatsapp(
                         if _browser_morreu(page, e):
                             browser_morto = True
                             break
+                        if _sessao_caiu(page, e):
+                            print("[sessao] tela de login durante o rodizio")
+                            sessao_caiu = True
+                            break
                     time.sleep(seg_grupo)
 
                 # Batimento so com progresso (BSV-57): volta com todos os grupos falhando nao renova.
                 batimento.volta(abriu_grupo)
+
+                # Sessao caiu no meio do rodizio (BSV-67, 29/11): mesmo fluxo da partida, sem esperar o batimento
+                # vencer; o que chegou enquanto isso sai no resgate, pelo marcador de cada grupo.
+                if sessao_caiu:
+                    context, page = browser.reentrar(pw, context, page, headless=headless, cfg=estado,
+                                                     bater=bater_pareamento)
+                    lacuna_s = (datetime.now() - fim_da_volta).total_seconds()
+                    resgate_pendente = True
+                    fim_da_volta = datetime.now()
+                    continue
 
                 if banco_fora is not None:
                     lacuna_s = _esperar_banco(db, vigia_banco, banco_fora, batimento=batimento)

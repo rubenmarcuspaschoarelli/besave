@@ -128,7 +128,7 @@ T12 → T13
 **Tests**: `tools/tests/test_pareamento.py`, `tools/tests/test_pareamento_pagina.py`, `tools/tests/test_sessao_whatsapp.py`
 **Gate**: `cd tools && pytest tests/test_pareamento.py tests/test_sessao_whatsapp.py && ruff check vps/ tests/`; Chromium: `pytest tests/test_pareamento_pagina.py`
 
-### T12: Logout no meio do rodízio
+### T12: Logout no meio do rodízio ✅
 **What**: timeout de `#side` no `abrir_grupo` com a tela de login na página → `[sessao] tela de login durante o rodizio`, sai do rodízio e entra no fluxo da partida (`sessao.entrar` com a página atual); resgate pendente depois.
 **Where**: `tools/capture-chat-groups/wa/{monitor,browser,sessao}.py`
 **Depends on**: T11

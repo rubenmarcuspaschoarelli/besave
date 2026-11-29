@@ -58,13 +58,14 @@ def restaurar(raiz, agora: datetime) -> None:
 
 
 def entrar(lancar, cfg, avisar, bater, raiz=RAIZ, agora=pareamento.agora_utc,
-           tela_de=pareamento.TelaWhatsApp, teto=None, vinculo_de=pareamento.Vinculo):
+           tela_de=pareamento.TelaWhatsApp, teto=None, vinculo_de=pareamento.Vinculo, atual=None):
     """
     `lancar()` -> (context, page) com o WhatsApp Web aberto. Devolve (context, page) ja logado:
     logado direto; senao restaura a copia (uma vez) e, se ainda pedir login, espera o vinculo pelo codigo.
     Sem tela conhecida em 5 min -> TimeoutError (o systemd religa, como antes).
+    `atual` = (context, page) ja abertos: a sessao caiu no meio do rodizio (29/11) e o fluxo parte dali.
     """
-    context, page = lancar()
+    context, page = atual if atual is not None else lancar()
     tela = tela_de(page)
     if tela.esperar() == pareamento.LOGADO:
         return context, page

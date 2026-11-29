@@ -45,6 +45,17 @@ def abrir_whatsapp(playwright, headless: bool = False, cfg=None, bater=None):
     return context, page
 
 
+def reentrar(playwright, context, page, headless: bool = False, cfg=None, bater=None):
+    """
+    A sessao caiu no meio do rodizio (teste real, 29/11: 9 min falhando no #side ate o vigia reiniciar).
+    Mesmo fluxo da partida a partir da pagina atual: copia nao tentada -> restaura; senao, codigo.
+    """
+    context, page = sessao.entrar(lambda: _lancar(playwright, headless), cfg, avisar.avisar,
+                                  bater or (lambda: None), atual=(context, page))
+    print("[browser] Sessao autenticada.")
+    return context, page
+
+
 def _achar_caixa_busca(page):
     """Localiza a caixa de pesquisa do painel esquerdo (varios fallbacks).
 
