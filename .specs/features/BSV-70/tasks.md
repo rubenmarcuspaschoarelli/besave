@@ -48,7 +48,7 @@
 
 ---
 
-### T3 — Rodada: teto do site, pausa, redirect intervalo/max/log [ ]
+### T3 — Rodada: teto do site, pausa, redirect intervalo/max/log [x]
 
 **Files**: `rodada.py`
 

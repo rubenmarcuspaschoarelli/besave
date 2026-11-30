@@ -209,9 +209,14 @@ def _cli(tmp_path, argv, banco, avisos, rotas=None):
     rotas = rotas if rotas is not None else _rotas_tres_sites()
     conf = tmp_path / 'conf'
     conf.mkdir(exist_ok=True)
-    (conf / 'config.json').write_text(json.dumps({
-        'pausa_s': [0, 0], 'sites': {k: {'habilitado': True, 'menus': v} for k, v in MENUS2.items()}}),
-        encoding='utf-8')
+    sites_cfg = {}
+    for k, v in MENUS2.items():
+        s = {'habilitado': True, 'menus': v, 'teto': None}
+        if k == 'PROMOBIT':
+            s.update({'intervalo_redirect_s': 0, 'redirect_max': 10000})
+        sites_cfg[k] = s
+    (conf / 'config.json').write_text(json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg}),
+                                      encoding='utf-8')
     abrir = AbrirFalso(rotas)
     codigo = cli.main(argv, base=str(tmp_path), configurar=False, avisador=avisos, agora=lambda: AGORA,
                       fazer_http=lambda ua, p: Http(ua, p, abrir=abrir, dormir=lambda s: None),
@@ -376,3 +381,263 @@ def test_gravar_pausas_atomico(tmp_path):
     assert p.exists()
     result = ler_pausas(str(p), AGORA)
     assert 'PROMOBIT' in result and result['PROMOBIT'] > AGORA
+
+
+# -- BSV-70: teto do site, intervalo redirect, pausa -------------------------------------------------------
+
+import copy
+from datetime import UTC, timedelta
+
+from webapoio.config import PADROES
+from webapoio.rodada import Rodada
+
+
+def _cfg_pro(teto=4, intervalo=60, redirect_max=6, outros_sites=(), menus_pro=None, menus_outros=None):
+    """Config com PROMOBIT habilitado e parâmetros BSV-70 controláveis."""
+    c = copy.deepcopy(PADROES)
+    c['por_menu'] = 10
+    c['teto_rodada'] = 30
+    todos = list(outros_sites) + ['PROMOBIT']
+    menus_outros = menus_outros or {}
+    padrao_outros = {PEL: PEL, PEC: PEC}
+    for k in c['sites']:
+        c['sites'][k]['habilitado'] = k in todos
+        c['sites'][k]['teto'] = None
+        if k != 'PROMOBIT':
+            c['sites'][k]['menus'] = menus_outros.get(k) or [PEL if k == 'PELANDO' else PEC]
+        else:
+            c['sites'][k]['menus'] = menus_pro or [PRO]
+    c['sites']['PROMOBIT']['teto'] = teto
+    c['sites']['PROMOBIT']['intervalo_redirect_s'] = intervalo
+    c['sites']['PROMOBIT']['redirect_max'] = redirect_max
+    return c
+
+
+def _rodar_bsv70(rotas, c, pausas=None, simular=False, dormir_calls=None):
+    """rodar() com suporte a pausas e captura de chamadas ao dormir."""
+    dormidos = dormir_calls if dormir_calls is not None else []
+    abrir = AbrirFalso(rotas)
+    http = Http('UA', (0, 0), abrir=abrir, dormir=lambda s: dormidos.append(s))
+    banco = BancoFalso()
+    r = Rodada(c, http, banco, lambda: AGORA, {}, simular=simular, pausas=pausas or {})
+    res = r.executar()
+    return res, r, abrir, banco, dormidos
+
+
+def _rodar_bsv70_tempo(rotas, c, tempos, dormir_calls=None):
+    """rodar() com relógio que avança a cada chamada ao agora()."""
+    dormidos = dormir_calls if dormir_calls is not None else []
+    tick = iter(tempos)
+    agora_fn = lambda: next(tick, tempos[-1])
+    abrir = AbrirFalso(rotas)
+    http = Http('UA', (0, 0), abrir=abrir, dormir=lambda s: dormidos.append(s))
+    banco = BancoFalso()
+    r = Rodada(c, http, banco, agora_fn, {}, pausas={})
+    res = r.executar()
+    return res, r, abrir, banco, dormidos
+
+
+# -- teto do site ---
+
+def test_teto_site_promobit_4_gravadas_outros_seguem():
+    """AC-1: teto=4, 12 candidatas → 4 Promobit gravadas; Pelando e Pechinchou seguem."""
+    rotas = {}
+    # Promobit: 12 ofertas válidas no menu
+    rotas[PRO] = Resposta(200, pagina_promobit([oferta_promobit(300 + i) for i in range(12)]))
+    for i in range(12):
+        rotas[RED.format(300 + i)] = Resposta(200, redirect_promobit(
+            f'https://www.amazon.com.br/dp/B0PROM{300 + i:04d}?tag=p-20'))
+    # Pelando: 6 ofertas
+    rotas[PEL] = Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(6)]))
+    # Pechinchou: 6 ofertas
+    rotas[PEC] = Resposta(200, pagina_pechinchou([promo_pechinchou(500 + i) for i in range(6)]))
+
+    c = _cfg_pro(teto=4, outros_sites=('PELANDO', 'PECHINCHOU'))
+    res, _, abrir, banco, _ = _rodar_bsv70(rotas, c)
+
+    origens = [g['origem'] for g in banco.gravadas]
+    assert origens.count('PROMOBIT') == 4
+    assert origens.count('PELANDO') > 0 and origens.count('PECHINCHOU') > 0
+    # nenhuma req ao Promobit depois da 4ª gravada: o redirect do 5º nunca é pedido
+    red_urls = [u for u in abrir.urls if '/Redirect/to/' in u]
+    assert len(red_urls) == 4
+
+
+def test_sem_teto_promobit_sem_cap():
+    """AC-2: teto=None → sem limite próprio, comportamento igual ao de hoje."""
+    rotas = {}
+    rotas[PRO] = Resposta(200, pagina_promobit([oferta_promobit(300 + i) for i in range(6)]))
+    for i in range(6):
+        rotas[RED.format(300 + i)] = Resposta(200, redirect_promobit(
+            f'https://www.amazon.com.br/dp/B0PROM{300 + i:04d}?tag=p-20'))
+    c = _cfg_pro(teto=None)
+    c['teto_rodada'] = 6
+    res, _, _, banco, _ = _rodar_bsv70(rotas, c)
+    assert len(banco.gravadas) == 6
+
+
+# -- intervalo redirect ---
+
+def test_intervalo_redirect_dorme_diferenca():
+    """AC-3: 20 s elapsed → dormir(40); 70 s elapsed → sem dormir extra.
+
+    agora() é chamado 3 vezes por oferta (pausa-check, _avaliar, agora_now do redirect).
+    Com n<=3 → t0 (1ª oferta), n>3 → t1 (2ª oferta).
+    """
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300), oferta_promobit(301)]))}
+    for i in (300, 301):
+        rotas[RED.format(i)] = Resposta(200, redirect_promobit(
+            f'https://www.amazon.com.br/dp/B0PROM{i:04d}?tag=p-20'))
+
+    def _fazer_agora(delta_s):
+        """Retorna mock agora: 3 primeiras chamadas = AGORA, restantes = AGORA + delta_s."""
+        n = [0]
+        def _agora():
+            n[0] += 1
+            return AGORA if n[0] <= 3 else AGORA + timedelta(seconds=delta_s)
+        return _agora
+
+    def _rodar_com_tempo(delta_s):
+        dormidos = []
+        abrir = AbrirFalso(rotas)
+        http = Http('UA', (0, 0), abrir=abrir, dormir=lambda s: dormidos.append(s))
+        banco = BancoFalso()
+        c = _cfg_pro(teto=None, intervalo=60, redirect_max=6)
+        c['teto_rodada'] = 2
+        r = Rodada(c, http, banco, _fazer_agora(delta_s), {}, pausas={})
+        r.executar()
+        return dormidos
+
+    # Cenário A: 20 s elapsed → dormir(40)
+    dormidos_a = _rodar_com_tempo(20)
+    assert any(abs(d - 40) < 1 for d in dormidos_a), f'esperado 40 em {dormidos_a}'
+
+    # Cenário B: 70 s → sem dormir extra (somente pausa_s=0 do Http)
+    dormidos_b = _rodar_com_tempo(70)
+    assert not any(d >= 1 for d in dormidos_b), f'esperado nenhum>=1 em {dormidos_b}'
+
+
+# -- redirect_max ---
+
+def test_redirect_max_6_conta_descartes(caplog):
+    """AC-4: redirect_max=6 com descartes (vista_fila) → 6 chamadas, não 7; nao_avaliadas no resumo."""
+    import logging
+    from webapoio.rodada import linhas_resumo
+
+    # 10 ofertas Promobit; primeira virarás vista logo (descarte vista_fila depois do redirect)
+    ofs = [oferta_promobit(300 + i) for i in range(10)]
+    rotas = {PRO: Resposta(200, pagina_promobit(ofs))}
+    for i in range(10):
+        rotas[RED.format(300 + i)] = Resposta(200, redirect_promobit(
+            f'https://www.amazon.com.br/dp/B0PROM{300 + i:04d}?tag=p-20'))
+
+    # pre-marca as 2 primeiras como vista_fila (banco.ja_vista retorna 'vista_fila')
+    banco = BancoFalso(vistas={f'B0PROM{300 + i:04d}': 'vista_fila' for i in range(2)})
+    abrir = AbrirFalso(rotas)
+    http = Http('UA', (0, 0), abrir=abrir, dormir=lambda s: None)
+    c = _cfg_pro(teto=None, intervalo=0, redirect_max=6)
+    r = Rodada(c, http, banco, lambda: AGORA, {}, pausas={})
+    res = r.executar()
+
+    red_urls = [u for u in abrir.urls if '/Redirect/to/' in u]
+    assert len(red_urls) == 6
+
+    linhas = linhas_resumo(res)
+    assert len(linhas) == 1
+    assert 'nao_avaliadas=4' in linhas[0]
+
+
+def test_log_redirect_linha_inteira(caplog):
+    """AC-5: linha '[promobit] redirect <id> (n/6)' comparada inteira."""
+    import logging
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    rotas[RED.format(300)] = Resposta(200, redirect_promobit(
+        'https://www.amazon.com.br/dp/B0PROM0300?tag=p-20'))
+    c = _cfg_pro(teto=1, intervalo=0, redirect_max=6)
+    with caplog.at_level(logging.INFO, logger='captura_web'):
+        _rodar_bsv70(rotas, c)
+    assert any('[promobit] redirect 300 (1/6)' == r.getMessage() for r in caplog.records)
+
+
+# -- pausa ---
+
+def test_bloqueio_429_registra_pausa_nova():
+    """AC-6: 429 → resultado.pausas_novas tem PROMOBIT com até = agora + 12h."""
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    rotas[RED.format(300)] = Resposta(429)
+    c = _cfg_pro(teto=None, intervalo=0, redirect_max=6)
+    res, *_ = _rodar_bsv70(rotas, c)
+    assert 'PROMOBIT' in res.pausas_novas
+    esperado = AGORA + timedelta(hours=12)
+    diff = abs((res.pausas_novas['PROMOBIT'] - esperado).total_seconds())
+    assert diff < 2
+
+
+def test_pausa_vigente_pula_site_sem_req(caplog):
+    """AC-7: pausa vigente → zero req, linha de pausa no log, sem problema no resultado."""
+    import logging
+    futuro = AGORA + timedelta(hours=6)
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    c = _cfg_pro()
+    with caplog.at_level(logging.INFO, logger='captura_web'):
+        res, _, abrir, _, _ = _rodar_bsv70(rotas, c, pausas={'PROMOBIT': futuro})
+    assert not any('/Redirect/to/' in u or u == PRO for u in abrir.urls)
+    assert any('pausa' in r.getMessage() and 'Promobit' in r.getMessage() for r in caplog.records)
+    assert res.gravadas == 0
+
+
+def test_pausa_vencida_site_volta():
+    """AC-8: pausa vencida → site processa normalmente."""
+    passado = AGORA - timedelta(hours=1)
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    rotas[RED.format(300)] = Resposta(200, redirect_promobit(
+        'https://www.amazon.com.br/dp/B0PROM0300?tag=p-20'))
+    c = _cfg_pro(teto=1, intervalo=0, redirect_max=6)
+    res, _, _, banco, _ = _rodar_bsv70(rotas, c, pausas={'PROMOBIT': passado})
+    assert res.gravadas == 1 and len(banco.gravadas) == 1
+
+
+def test_pausa_linha_completa_no_log(caplog):
+    """AC-7: linha de pausa exata (texto inteiro)."""
+    import logging
+    from datetime import timezone
+    # pausa até 2026-12-01 02:48 UTC = 01/12 23:48 Brasília
+    ate_utc = AGORA.replace(year=2026, month=12, day=1, hour=2, minute=48, second=0)
+    c = _cfg_pro()
+    with caplog.at_level(logging.INFO, logger='captura_web'):
+        _rodar_bsv70({}, c, pausas={'PROMOBIT': ate_utc})
+    esperada = 'Promobit em pausa ate 30/11 23:48 (Brasilia) por bloqueio; site pulado.'
+    assert any(esperada == r.getMessage() for r in caplog.records)
+
+
+def test_simular_com_pausa_pula_sem_gravar(tmp_path):
+    """AC-10: --simular + pausa → site pulado, pausas_novas vazio."""
+    futuro = AGORA + timedelta(hours=6)
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    c = _cfg_pro()
+    res, _, abrir, _, _ = _rodar_bsv70(rotas, c, pausas={'PROMOBIT': futuro}, simular=True)
+    assert not any(PRO == u for u in abrir.urls)
+    assert res.pausas_novas == {}
+
+
+def test_simular_bloqueio_sem_pausa_nova():
+    """AC-10: --simular + 429 → site para, sem nova pausa registrada."""
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    rotas[RED.format(300)] = Resposta(429)
+    c = _cfg_pro(teto=None, intervalo=0, redirect_max=6)
+    res, *_ = _rodar_bsv70(rotas, c, simular=True)
+    assert res.pausas_novas == {}
+
+
+def test_pelando_pechinchou_sem_teto_promobit():
+    """AC-11: Pelando e Pechinchou não usam teto do Promobit nem intervalo/max."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(8)]))}
+    c = copy.deepcopy(PADROES)
+    c['por_menu'] = 10
+    c['teto_rodada'] = 30
+    for k in c['sites']:
+        c['sites'][k]['habilitado'] = k == 'PELANDO'
+        c['sites'][k]['teto'] = None
+    c['sites']['PELANDO']['menus'] = [PEL]
+    res, _, _, banco, _ = _rodar_bsv70(rotas, c)
+    assert len(banco.gravadas) == 8  # sem cap
