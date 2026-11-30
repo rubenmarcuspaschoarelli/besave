@@ -23,19 +23,20 @@ PADROES = {
     'por_menu': 5,
     'teto_rodada': 30,
     'idade_max_horas': 24,
+    'pausa_bloqueio_horas': 12,
     'sites': {
-        PELANDO: {'habilitado': True, 'menus': [
+        PELANDO: {'habilitado': True, 'teto': None, 'menus': [
             'https://www.pelando.com.br/recentes',
             'https://www.pelando.com.br/mais-baratos',
             'https://www.pelando.com.br/mais-quentes',
         ]},
-        PROMOBIT: {'habilitado': True, 'menus': [
+        PROMOBIT: {'habilitado': True, 'teto': 4, 'intervalo_redirect_s': 60, 'redirect_max': 6, 'menus': [
             'https://www.promobit.com.br/',
             'https://www.promobit.com.br/promocoes/recentes/',
             'https://www.promobit.com.br/promocoes/em-alta/',
             'https://www.promobit.com.br/promocoes/menor-preco/',
         ]},
-        PECHINCHOU: {'habilitado': True, 'menus': [
+        PECHINCHOU: {'habilitado': True, 'teto': None, 'menus': [
             'https://pechinchou.com.br/recentes',
             'https://pechinchou.com.br/destaques',
             'https://pechinchou.com.br/menor-preco',
@@ -63,6 +64,7 @@ VALIDADORES = {
     'por_menu': _inteiro_positivo,
     'teto_rodada': _inteiro_positivo,
     'idade_max_horas': lambda v: _num(v) and v > 0,
+    'pausa_bloqueio_horas': _inteiro_positivo,
 }
 SECRETOS = ('db', 'alerta')
 
@@ -75,6 +77,9 @@ def menu_permitido(site, url):
     caminho = (p.path or '/').lower()
     return (p.scheme == 'https' and (p.hostname or '').lower() == HOSTS[site]
             and not (caminho == '/api' or caminho.startswith('/api/')))
+
+
+_CAMPOS_PROMOBIT_INT = ('intervalo_redirect_s', 'redirect_max')
 
 
 def _sites(bruto):
@@ -96,6 +101,20 @@ def _sites(bruto):
                 sites[chave]['habilitado'] = s['habilitado']
             else:
                 log.warning('config: sites.%s.habilitado invalido; usando o padrao', chave)
+        if 'teto' in s:
+            v = s['teto']
+            if v is None or _inteiro_positivo(v):
+                sites[chave]['teto'] = v
+            else:
+                log.warning('config: sites.%s.teto invalido; usando o padrao', chave)
+        if chave == PROMOBIT:
+            for campo in _CAMPOS_PROMOBIT_INT:
+                if campo in s:
+                    v = s[campo]
+                    if _inteiro_positivo(v):
+                        sites[chave][campo] = v
+                    else:
+                        log.warning('config: sites.%s.%s invalido; usando o padrao', chave, campo)
         if 'menus' not in s:
             continue
         menus = s['menus']
