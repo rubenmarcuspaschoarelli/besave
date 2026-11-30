@@ -30,7 +30,7 @@
       ]
     },
     "PROMOBIT": {
-      "habilitado": false,
+      "habilitado": true,
       "teto": 4,
       "intervalo_redirect_s": 60,
       "redirect_max": 6,

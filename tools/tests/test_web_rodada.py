@@ -586,6 +586,21 @@ def test_pausa_vigente_pula_site_sem_req(caplog):
     assert res.gravadas == 0
 
 
+def test_pausa_linha_aparece_exatamente_uma_vez(caplog):
+    """Correção 1: com vários turnos do rodízio, a linha de pausa sai exatamente 1 vez."""
+    import logging
+    futuro = AGORA + timedelta(hours=6)
+    # Pelando tem 6 ofertas → 6 turnos no rodízio; Promobit em pausa
+    rotas = _rotas_tres_sites(n=6)
+    c = _cfg_pro(outros_sites=('PELANDO',))
+    c['teto_rodada'] = 20
+    with caplog.at_level(logging.INFO, logger='captura_web'):
+        _rodar_bsv70(rotas, c, pausas={'PROMOBIT': futuro})
+    ocorrencias = sum(1 for r in caplog.records
+                      if 'pausa' in r.getMessage() and 'Promobit' in r.getMessage())
+    assert ocorrencias == 1
+
+
 def test_pausa_vencida_site_volta():
     """AC-8: pausa vencida → site processa normalmente."""
     passado = AGORA - timedelta(hours=1)

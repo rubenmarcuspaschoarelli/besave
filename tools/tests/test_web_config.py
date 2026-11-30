@@ -85,12 +85,12 @@ def test_config_example_sem_warn_e_sem_segredo(caplog):
         cfg = carregar(str(caminho), {})
     assert caplog.records == []
     assert cfg['db']['senha'] == '' and cfg['alerta']['telegram_token'] == ''
-    # o example tem PROMOBIT desligado no PC; os outros sites e campos devem coincidir com o padrão
+    # todos os sites e campos devem coincidir com o padrão (incluindo PROMOBIT habilitado)
     assert set(cfg['sites'].keys()) == set(PADROES['sites'].keys())
     for site in ('PELANDO', 'PECHINCHOU'):
         assert cfg['sites'][site] == PADROES['sites'][site]
     pro = cfg['sites']['PROMOBIT']
-    assert pro['habilitado'] is False  # desligado no PC (spec BSV-70)
+    assert pro['habilitado'] is True
     assert pro['teto'] == 4 and pro['intervalo_redirect_s'] == 60 and pro['redirect_max'] == 6
     assert set(json.loads(caminho.read_text(encoding='utf-8'))) - {'_obs'} == set(PADROES)
 

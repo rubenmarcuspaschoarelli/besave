@@ -166,6 +166,7 @@ class Rodada:
         if pausa_ate is not None and pausa_ate > self.agora():
             hora_bra = pausa_ate.astimezone(_BRASILIA).strftime('%d/%m %H:%M')
             log.info('%s em pausa ate %s (Brasilia) por bloqueio; site pulado.', NOMES[site.chave], hora_bra)
+            site.parado = True
             return False
         n = len(site.menus)
         for k in range(n):
