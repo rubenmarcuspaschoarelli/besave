@@ -44,6 +44,7 @@ NOVA_TENTATIVA = timedelta(seconds=60)
 VALIDADE_PADRAO_MIN = 10
 BLOQUEIO_PADRAO_MIN = 60
 POR_HORA, POR_DIA = 3, 12
+LIMITE_TROCAS = 6             # trocas do codigo reenviadas por pedido (BSV-67b): protege o Telegram
 BRASILIA = timezone(timedelta(hours=-3))      # offset fixo (CLAUDE.md regra 5)
 CAMINHO_PEDIDOS = Path(__file__).resolve().parent.parent / "conf" / "pareamento_pedidos.json"
 
@@ -79,6 +80,13 @@ def msg_codigo(codigo: str, pedido_em: datetime, validade: timedelta) -> str:
             f"Conectar com numero de telefone e digite {codigo[:4]}-{codigo[4:]} "
             f"(pedido as {hhmm_brasilia(pedido_em)}, Brasilia; vale ate {hhmm_brasilia(pedido_em + validade)}; "
             "use so este, os anteriores nao valem mais).")
+
+
+def msg_codigo_trocado(codigo: str, visto_em: datetime) -> str:
+    """O WhatsApp Web troca o codigo sozinho enquanto espera (teste real, 29/11): vale so o que esta na pagina."""
+    return ("WhatsApp trocou o codigo. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
+            f"Conectar com numero de telefone e digite {codigo[:4]}-{codigo[4:]} "
+            f"(mostrado as {hhmm_brasilia(visto_em)}, Brasilia; use so este, os anteriores nao valem mais).")
 
 
 def msg_bloqueio(proximo: datetime) -> str:
@@ -162,6 +170,7 @@ class TelaWhatsApp:
 
     def __init__(self, page, dormir=time.sleep, relogio=time.monotonic):
         self.page = page
+        self.passo = None      # passo em curso do pedido, para o log de falha (BSV-67b)
         self.dormir = dormir
         self.relogio = relogio
 
@@ -205,6 +214,7 @@ class TelaWhatsApp:
 
     def abrir_numero(self) -> None:
         """Leva a pagina ate o campo do numero. O link so responde depois do QR desenhado (medido em 27/11)."""
+        self.passo = "tela do QR"
         est = self.estado()
         if est == NUMERO:
             return
@@ -214,15 +224,18 @@ class TelaWhatsApp:
         if self.estado() != QR:
             return
         self.esperar(ESPERA_ACAO_S, aceitar=(QR,))
+        self.passo = "link do numero"
         link = self.page.locator(SEL_LINK_NUMERO).first if self._tem(SEL_LINK_NUMERO) else \
             self._texto(self.page, TEXTOS_LINK_NUMERO)
         if link is None:
             raise RuntimeError("tela do QR sem o link de entrar com numero")
         link.click()
+        self.passo = "campo do numero"
         self.esperar(ESPERA_ACAO_S, aceitar=(NUMERO,))
 
     def informar_numero(self, digitos: str) -> str:
         """Limpa o campo (vem com '+55 '), digita + e os digitos com DDI e devolve o `value` final."""
+        self.passo = "campo do numero"
         campo = self.page.locator(SEL_CAMPO).first
         campo.click()
         campo.fill("")
@@ -230,6 +243,7 @@ class TelaWhatsApp:
         return campo.input_value()
 
     def avancar(self) -> None:
+        self.passo = "avancar"
         botao = self._texto(self.page.locator(SEL_TELA_NUMERO).first, TEXTOS_AVANCAR)
         if botao is None:
             raise RuntimeError("tela do numero sem o botao de avancar")
@@ -249,8 +263,16 @@ class TelaWhatsApp:
         botao.click()
 
     def ler_codigo(self, timeout_s: float = ESPERA_ACAO_S) -> str | None:
+        self.passo = "tela do codigo"
         self.esperar(timeout_s, aceitar=(CODIGO,))
         return self.page.locator(SEL_CODIGO).first.get_attribute("data-link-code")
+
+    def codigo_atual(self) -> str | None:
+        """`data-link-code` em tela agora, sem esperar; None fora da tela do codigo."""
+        loc = self.page.locator(SEL_CODIGO)
+        if loc.count() == 0:
+            return None
+        return loc.first.get_attribute("data-link-code")
 
 
 # ------------------------------------------------------------------------------------------- vinculo
@@ -272,6 +294,9 @@ class Vinculo:
         self.pedido_em = None          # instante do codigo valido em tela
         self.espera_ate = None         # depois de falha da pagina, espera antes de tentar de novo
         self.teto_avisado = None
+        self.codigo_enviado = None     # ultimo codigo mandado ao Telegram neste pedido (pedido ou troca)
+        self.enviado_em = None
+        self.trocas = 0                # trocas vistas neste pedido; passou de LIMITE_TROCAS -> sem reenvio
 
     def aguardar(self) -> None:
         if self.vnc:
@@ -293,6 +318,8 @@ class Vinculo:
                     self.teto_avisado = proximo
                     print(f"[sessao] limite de codigos atingido; proximo pedido as {hhmm_brasilia(proximo)} (Brasilia).")
                     self.avisar(msg_teto(proximo))
+            elif not self.vnc and estado == CODIGO:
+                self._reler(agora)
             self.dormir(self.intervalo_s)
 
     def _precisa_pedir(self, agora: datetime, estado) -> bool:
@@ -303,6 +330,26 @@ class Vinculo:
         if self.pedido_em is None or estado in (QR, NUMERO):
             return True
         return agora - self.pedido_em >= self.validade
+
+    def _reler(self, agora: datetime) -> None:
+        """O WhatsApp Web troca o codigo enquanto espera: codigo novo vai ao Telegram, sem contar no teto e sem
+        mexer no prazo do pedido (BSV-67b)."""
+        if self.pedido_em is None or self.codigo_enviado is None or self.trocas > LIMITE_TROCAS:
+            return
+        try:
+            codigo = codigo_valido(self.tela.codigo_atual())
+        except Exception:  # noqa: BLE001 -- leitura falha nesta volta: tenta na proxima, sem log por volta
+            return
+        if codigo is None or codigo == self.codigo_enviado:
+            return
+        self.trocas += 1
+        if self.trocas > LIMITE_TROCAS:
+            print(f"[sessao] codigo trocado {LIMITE_TROCAS} vezes neste pedido; sem novos envios ate o proximo pedido.")
+            return
+        durou = int((agora - self.enviado_em).total_seconds())
+        self.codigo_enviado, self.enviado_em = codigo, agora
+        print(f"[sessao] o WhatsApp trocou o codigo (o anterior durou {durou} s); enviado ao Telegram.")
+        self.avisar(msg_codigo_trocado(codigo, agora))
 
     def _bloqueado(self, agora: datetime) -> bool:
         """Modal de tentativas incorretas na tela: fecha (OK), sem pedir por `bloqueio_min` e avisa uma vez."""
@@ -321,6 +368,8 @@ class Vinculo:
 
     def _pedir(self, agora: datetime) -> None:
         self.pedido_em = None
+        self.codigo_enviado, self.enviado_em, self.trocas = None, None, 0
+        self.tela.passo = None
         mascara = mascarar(self.numero)
         if self._bloqueado(agora):                 # antes do pedido
             return
@@ -337,7 +386,9 @@ class Vinculo:
         except Exception as e:  # noqa: BLE001
             if self._bloqueado(agora):             # o modal cobre a tela e a espera pelo codigo estoura
                 return
-            print(f"[sessao] falha ao pedir o codigo para {mascara} ({type(e).__name__}); tento de novo em 60 s.")
+            passo = getattr(self.tela, "passo", None) or "?"
+            print(f"[sessao] falha ao pedir o codigo para {mascara} ({passo}: {type(e).__name__}); "
+                  "tento de novo em 60 s.")
             self.espera_ate = agora + NOVA_TENTATIVA
             return
         if self._bloqueado(agora):                 # depois do pedido
@@ -351,5 +402,6 @@ class Vinculo:
             return
         self.pedido_em = agora
         self.teto_avisado = None
+        self.codigo_enviado, self.enviado_em = codigo, agora
         print(f"[sessao] codigo pedido para {mascara} as {hhmm_brasilia(agora)} (Brasilia); enviado ao Telegram.")
         self.avisar(msg_codigo(codigo, agora, self.validade))
