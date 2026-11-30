@@ -39,8 +39,14 @@ class TelaFalsa:
     """Estados da pagina real. `vincula_em`: instante em que o celular conclui o vinculo (estado vira logado)."""
 
     def __init__(self, relogio, estado=p.QR, valor=None, codigos=None, vincula_em=None, modal=False,
-                 modal_ao_avancar=0, timeouts=0, codigo_sob_modal=False):
+                 modal_ao_avancar=0, timeouts=0, codigo_sob_modal=False, releituras=None):
         self.relogio = relogio
+        # BSV-67b: o que a pagina mostra a cada releitura (`codigo_atual`); excecao na lista e levantada.
+        # Acabou a lista -> repete o ultimo item (ou o codigo lido, sem lista). Ou uma funcao (tela -> valor).
+        self.releituras = releituras if releituras is None or callable(releituras) else list(releituras)
+        self.leituras = 0
+        self.ultimo_lido = None
+        self.passo = None
         self._estado = estado
         self.modal = modal                      # "Muitas tentativas incorretas" na tela
         self.modal_ao_avancar = modal_ao_avancar  # quantos Avancar seguintes abrem o modal (o codigo nao vem)
@@ -83,18 +89,31 @@ class TelaFalsa:
 
     def ler_codigo(self):
         self.acoes.append("ler_codigo")
+        self.passo = "tela do codigo"
         if self.timeouts:                       # a pagina nao mostrou o codigo a tempo
             self.timeouts -= 1
             raise TimeoutError("WhatsApp Web sem tela conhecida em 30 s")
         if self.modal and not self.codigo_sob_modal:  # a tela fica atras do modal: a espera pelo codigo estoura
             raise TimeoutError("WhatsApp Web sem tela conhecida em 30 s")
         self._estado = p.CODIGO
-        return self.codigos.pop(0) if self.codigos else codigo_da_fixture()
+        self.ultimo_lido = self.codigos.pop(0) if self.codigos else codigo_da_fixture()
+        return self.ultimo_lido
+
+    def codigo_atual(self):
+        self.leituras += 1
+        if callable(self.releituras):
+            return self.releituras(self)
+        if not self.releituras:
+            return self.ultimo_lido
+        item = self.releituras.pop(0) if len(self.releituras) > 1 else self.releituras[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
 
 
 def pedidos_as(enviados):
     """Horario de cada mensagem de codigo, na ordem."""
-    return [re.search(r"\(pedido as (\d\d:\d\d), Brasilia;", m).group(1) for m in enviados if "digite" in m]
+    return [re.search(r"\(pedido as (\d\d:\d\d), Brasilia;", m).group(1) for m in enviados if "(pedido as" in m]
 
 
 class Cenario:
@@ -430,3 +449,192 @@ def test_modal_depois_de_um_codigo_lido_nao_manda_o_codigo(tmp_path):  # BLQ-01:
     assert c.tela.acoes[:5] == ["abrir_numero", "informar_numero", "avancar", "ler_codigo", "ok"]
     assert c.enviados == [MSG_BLOQUEIO_1300, "WhatsApp: vinculado de novo; captura retomada."]   # nenhum codigo
     assert _teto_gravado(tmp_path) == []                                # o pedido com modal nao conta
+
+
+# --- BSV-67b SWP-01..04: o WhatsApp Web troca o codigo enquanto espera ---------------------------------------
+
+def msg_troca(codigo, hhmm):
+    return ("WhatsApp trocou o codigo. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
+            f"Conectar com numero de telefone e digite {codigo} (mostrado as {hhmm}, Brasilia; use so este, "
+            "os anteriores nao valem mais).")
+
+
+MSG_CODIGO_1200 = ("WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
+                   "Conectar com numero de telefone e digite TEST-E123 (pedido as 12:00, Brasilia; vale ate 12:10; "
+                   "use so este, os anteriores nao valem mais).")
+MSG_VINCULADO = "WhatsApp: vinculado de novo; captura retomada."
+LINHA_LIMITE = "[sessao] codigo trocado 6 vezes neste pedido; sem novos envios ate o proximo pedido."
+
+
+def trocas(enviados):
+    return [re.search(r"digite (\S+) \(mostrado as", m).group(1) for m in enviados if "(mostrado as" in m]
+
+
+def test_codigo_trocado_na_terceira_volta_vai_ao_telegram_inteiro(tmp_path, capsys):  # SWP-01, SWP-02
+    # volta 1 (12:00:00) pede; voltas 2 e 3 releem; na 3a (12:00:10) a pagina mostra outro codigo
+    c = Cenario(tmp_path, releituras=["T,E,S,T,E,1,2,3", "N,O,V,O,1,2,3,4"], vincula_em=T0 + timedelta(minutes=1))
+    c.rodar()
+    assert c.enviados == [MSG_CODIGO_1200, msg_troca("NOVO-1234", "12:00"), MSG_VINCULADO]
+    assert _teto_gravado(tmp_path) == ["2026-11-27T15:00:00Z"]       # a troca nao conta no teto
+    linhas = capsys.readouterr().out.splitlines()
+    assert "[sessao] o WhatsApp trocou o codigo (o anterior durou 10 s); enviado ao Telegram." in linhas
+    assert sum("trocou o codigo" in x for x in linhas) == 1
+    assert not any("NOVO1234" in x or "NOVO-1234" in x or NUMERO in x for x in linhas)
+
+
+def test_troca_nao_reinicia_o_prazo_nem_conta_no_teto(tmp_path, capsys):  # SWP-02
+    def pagina(tela):       # troca aos 5 min do 1o pedido; o codigo do 2o pedido (BBBBBBBB) nao muda
+        if tela.ultimo_lido == "AAAAAAAA" and tela.relogio() >= T0 + timedelta(minutes=5):
+            return "CCCCCCCC"
+        return tela.ultimo_lido
+
+    c = Cenario(tmp_path, codigos=["AAAAAAAA", "BBBBBBBB"], releituras=pagina,
+                vincula_em=T0 + timedelta(minutes=17))
+    c.rodar()
+    assert pedidos_as(c.enviados) == ["12:00", "12:10"]               # prazo de 10 min contado do pedido
+    assert trocas(c.enviados) == ["CCCC-CCCC"]
+    assert msg_troca("CCCC-CCCC", "12:05") in c.enviados
+    assert _teto_gravado(tmp_path) == ["2026-11-27T15:00:00Z", "2026-11-27T15:10:00Z"]
+    assert "(o anterior durou 300 s)" in capsys.readouterr().out
+
+
+def test_mesmo_codigo_em_varias_voltas_nao_envia(tmp_path, capsys):  # SWP-03
+    c = Cenario(tmp_path, vincula_em=T0 + timedelta(minutes=9))
+    c.rodar()
+    assert c.enviados == [MSG_CODIGO_1200, MSG_VINCULADO]
+    assert c.tela.leituras >= 100                                     # releu em todas as voltas
+    assert len(capsys.readouterr().out.splitlines()) == 2            # pedido e vinculado
+
+
+def test_leitura_com_excecao_ou_fora_do_formato_nao_envia_nem_loga(tmp_path, capsys):  # SWP-03
+    c = Cenario(tmp_path, releituras=[RuntimeError("locator"), "ABC", None, "t,e,s,t,e,1,2,9", "TESTE12!",
+                                      TimeoutError("lento")], vincula_em=T0 + timedelta(minutes=2))
+    c.rodar()
+    assert c.enviados == [MSG_CODIGO_1200, MSG_VINCULADO]
+    assert c.tela.leituras >= 20
+    linhas = capsys.readouterr().out.splitlines()
+    assert linhas == ["[sessao] codigo pedido para ***0000 as 12:00 (Brasilia); enviado ao Telegram.",
+                      "[sessao] vinculado"]
+
+
+def test_setima_troca_nao_envia_e_o_proximo_pedido_volta_a_enviar(tmp_path, capsys):  # SWP-04
+    # uma troca por volta: 6 vao ao Telegram, a 7a so loga e para; o pedido seguinte (validade 1 min) reenvia
+    novos = [f"TROCA{i:03d}" for i in range(1, 10)]
+    c = Cenario(tmp_path, validade=1, releituras=novos, vincula_em=T0 + timedelta(seconds=72))
+    c.rodar()
+    assert trocas(c.enviados) == ["TROC-A001", "TROC-A002", "TROC-A003", "TROC-A004", "TROC-A005", "TROC-A006",
+                                  "TROC-A008", "TROC-A009"]
+    assert pedidos_as(c.enviados) == ["12:00", "12:01"]
+    assert c.enviados.index(msg_troca("TROC-A008", "12:01")) > 7      # depois do 2o pedido
+    linhas = capsys.readouterr().out.splitlines()
+    assert linhas.count(LINHA_LIMITE) == 1
+    # uma troca a cada volta (5 s): a duracao conta do ultimo envio (pedido ou troca), nao do pedido
+    assert [x for x in linhas if "trocou o codigo" in x] == [
+        "[sessao] o WhatsApp trocou o codigo (o anterior durou 5 s); enviado ao Telegram."] * 8
+
+
+# --- BSV-67b PAS-01: o passo do pedido que falhou, com a TelaWhatsApp de verdade sobre uma pagina falsa ---------
+
+SELS_PASSO = {"vazia": set(), "qr": {p.SEL_QR, p.SEL_LINK_NUMERO}, "numero": {p.SEL_CAMPO, p.SEL_TELA_NUMERO},
+              "codigo": {p.SEL_CODIGO}, "logado": {p.SEL_LOGADO}}
+TIMEOUT_CLIQUE = "Locator.click: Timeout 30000ms exceeded."
+
+
+class PaginaPasso:
+    """Page minima da tela de login. `falha` = o passo em que a pagina nao responde: clique com TimeoutError
+    (como o Playwright) ou tela seguinte que nao chega (TimeoutError de `esperar`)."""
+
+    def __init__(self, falha, inicio="qr", campo_some=False):
+        self.falha, self.tela, self.valor = falha, inicio, ""
+        self.campo_some = campo_some        # o clique no link nao leva ao campo
+
+    def goto(self, url, wait_until=None):
+        self.tela = "vazia" if self.falha == "tela do QR" else "qr"
+
+    def locator(self, sel):
+        return LocPasso(self, sel)
+
+    def get_by_text(self, texto, exact=False):
+        return LocPasso(self, ("texto", texto))
+
+
+class LocPasso:
+    def __init__(self, pag, alvo):
+        self.pag, self.alvo = pag, alvo
+
+    @property
+    def first(self):
+        return self
+
+    def count(self):
+        if isinstance(self.alvo, tuple):
+            return 1 if self.pag.tela == "numero" and self.alvo[1] == "Avançar" else 0
+        return 1 if self.alvo in SELS_PASSO[self.pag.tela] else 0
+
+    def get_by_text(self, texto, exact=False):
+        return LocPasso(self.pag, ("texto", texto))
+
+    def click(self):
+        pag = self.pag
+        if self.alvo == p.SEL_LINK_NUMERO:
+            if pag.falha == "link do numero":
+                raise TimeoutError(TIMEOUT_CLIQUE)
+            if not pag.campo_some:
+                pag.tela = "numero"
+        elif self.alvo == p.SEL_CAMPO and pag.falha == "campo do numero":
+            raise TimeoutError(TIMEOUT_CLIQUE)
+        elif self.alvo == ("texto", "Avançar"):
+            if pag.falha == "avancar":
+                raise TimeoutError(TIMEOUT_CLIQUE)
+            if pag.falha != "tela do codigo":
+                pag.tela = "codigo"
+
+    def fill(self, valor):
+        self.pag.valor = valor
+
+    def press_sequentially(self, valor, delay=0):
+        self.pag.valor += valor
+
+    def input_value(self):
+        return self.pag.valor
+
+    def get_attribute(self, nome):
+        return "T,E,S,T,E,1,2,3"
+
+
+def _vinculo_sobre(pag, tmp_path):
+    """Vinculo + TelaWhatsApp reais sobre `pag`; o celular vincula aos 30 s (antes da 2a tentativa)."""
+    t_tela = [0.0]
+    tela = p.TelaWhatsApp(pag, dormir=lambda s: t_tela.__setitem__(0, t_tela[0] + s), relogio=lambda: t_tela[0])
+    relogio, enviados = Relogio(), []
+
+    def dormir(s):
+        relogio.dormir(s)
+        if relogio() >= T0 + timedelta(seconds=30):
+            pag.tela = "logado"
+
+    p.Vinculo(tela, NUMERO, 10, p.Teto(tmp_path / "pedidos.json"), enviados.append, lambda: None,
+              relogio=relogio, dormir=dormir).aguardar()
+    return enviados
+
+
+def _linha_falha(passo):
+    return f"[sessao] falha ao pedir o codigo para ***0000 ({passo}: TimeoutError); tento de novo em 60 s."
+
+
+@pytest.mark.parametrize("passo, inicio", [
+    ("tela do QR", "vazia"), ("link do numero", "qr"), ("campo do numero", "qr"), ("avancar", "qr"),
+    ("tela do codigo", "qr"), ("campo do numero", "numero"),
+])
+def test_timeout_em_cada_passo_sai_no_log_com_o_passo(tmp_path, capsys, passo, inicio):  # PAS-01
+    assert _vinculo_sobre(PaginaPasso(passo, inicio), tmp_path) == [MSG_VINCULADO]
+    assert capsys.readouterr().out.splitlines() == [_linha_falha(passo), "[sessao] vinculado"]
+
+
+def test_campo_que_nao_aparece_depois_do_link_e_campo_do_numero(tmp_path, capsys):  # PAS-01
+    assert _vinculo_sobre(PaginaPasso(None, campo_some=True), tmp_path) == [MSG_VINCULADO]
+    assert capsys.readouterr().out.splitlines() == [_linha_falha("campo do numero"), "[sessao] vinculado"]
+
+
+def test_pagina_falsa_sem_falha_chega_ao_codigo(tmp_path):  # PAS-01: controle da pagina falsa
+    assert _vinculo_sobre(PaginaPasso(None), tmp_path) == [MSG_CODIGO_1200, MSG_VINCULADO]
