@@ -102,7 +102,7 @@ Espera — precisa refinar: o spec diz "Atingido o máximo, o Promobit sai do ro
 
 ---
 
-### T5 — README [ ]
+### T5 — README [x]
 
 **Files**: `README.md`
 
