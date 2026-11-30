@@ -1,15 +1,28 @@
 # BSV-66 Validation
 
-## Validation: PASS (ciclo 2)
+## Validation: PASS (ciclo 4)
 
-**Date**: 2026-11-25
-**Spec**: `docs/specs/BSV-66.md` (fonte da verdade) e `.specs/features/BSV-66/spec.md` (EARS do autor)
-**Diff range**: `af6cd54..1a7c1ac` (ciclo 1: `af6cd54..972e27f`; ciclo 2: `972e27f..1a7c1ac`, só testes)
+**Date**: 2026-11-30
+**Spec**: `docs/specs/BSV-66.md` (fonte da verdade), `.specs/features/BSV-66/spec.md` (EARS do autor) e, no ciclo 3, os 4 achados do teste real do dono em 30/11 (emenda da spec em PR de docs separada)
+**Diff range**: `af6cd54..3c9ef17` (ciclo 1: `af6cd54..972e27f`; ciclo 2: `972e27f..1a7c1ac`; ciclos 3–4: `2d47019..3c9ef17`)
 **Verifier**: Verifier sub-agente independente (autor ≠ verificador)
 
-**Ciclo 2 (veredito final, PASS):** o commit `1a7c1ac` só acrescenta testes (nenhuma linha de
+**Ciclo 4 (veredito atual, PASS):** o commit `3c9ef17` só acrescenta testes (Fix 5 e Fix 6; nenhuma linha
+de `tools/capture-web-apoio/` mudou). Os 4 sobreviventes do ciclo 3 (Me5, Mf3, Mb3, Mb4) morreram, e os
+outros 17 mutantes do ciclo 3 continuam mortos (21/21). Gates verdes (181 passed, ruff limpo). Execução
+real: passos 1–5 PASS em 30/11 com `2d47019`; o reteste real das correções (`3eb9ca0`/`3c9ef17`) ainda
+bloqueia o merge.
+
+**Ciclo 3 (histórico, FAIL só por lacuna de teste):** os itens 1, 2, 3a e 3b do dono estão
+implementados com o valor pedido, o tratamento do 429 não mudou (`webapoio/http.py` sem diff) e os gates
+estão verdes (178 passed, ruff limpo). Mas 4 mutantes não equivalentes sobreviveram (21 injetados, 17
+mortos): 2 na definição de "avaliada" do `nao_avaliadas` (Fix 5) e 2 na fronteira do prefixo `/social/`
+(Fix 6). Nenhum defeito de código encontrado. Execução real do dono: passos 1–5 PASS em 30/11 (com
+`2d47019`), 4 achados tratados neste ciclo; o reteste real das correções continua bloqueando o merge.
+
+**Ciclo 2 (histórico, PASS):** o commit `1a7c1ac` só acrescenta testes (nenhuma linha de
 `tools/capture-web-apoio/` mudou) e mata os 4 sobreviventes do ciclo 1. Os 7 mutantes novos morreram
-ou são equivalentes. Gates verdes. A execução real do dono continua bloqueando o merge.
+ou são equivalentes. Gates verdes.
 
 Ciclo 1 (histórico), por que deu FAIL: todos os itens do "Critério de aceite" têm teste com o valor da spec e os gates estão verdes,
 mas 4 mutantes não equivalentes sobreviveram (35 injetados, 31 mortos). Três deles quebram regras escritas
@@ -29,6 +42,8 @@ merge".
 | T4 Rodada | ✅ Done | lacunas do ciclo 1 (Fix 2–4) fechadas em `1a7c1ac` |
 | T5 CLI, config e log | ✅ Done | - |
 | T6 Operação e CI | ✅ Done | - |
+| T7 Correções do Verifier (ciclo 1) | ✅ Done | ciclo 2 PASS |
+| T8 ML /social/, a.co e nao_avaliadas (teste real 30/11) | ✅ Done | lacunas do ciclo 3 (Fix 5 e 6) fechadas em `3c9ef17` |
 
 ---
 
@@ -126,6 +141,103 @@ Gates do ciclo 2 (árvore real em `1a7c1ac`):
 
 ---
 
+## Ciclo 4: reverificação de `3c9ef17` (só testes)
+
+`git diff 3eb9ca0..3c9ef17 --stat`: só `tools/tests/test_web_rodada.py`, `tools/tests/test_web_url.py` e
+`.specs/features/BSV-66/tasks.md`; nenhuma linha de código de produção.
+
+- Fix 5: `tools/tests/test_web_rodada.py:326-334` (`test_nao_avaliadas_conta_tambem_as_invalidas_avaliadas`): `loja_fora` e `FINISHED` antes do 429, linha inteira `'[resumo] Promobit /: lidas=13 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1, status=1 ids=[]'`.
+- Fix 6: `tools/tests/test_web_url.py:171-174` (`test_ml_social_so_no_primeiro_segmento_do_path`): `/socialite-kit/p/MLB123456` e `/kit/social/p/MLB123456` → `('MERCADO LIVRE', url, None)`, tripla inteira.
+
+Sensor do ciclo 4: worktree descartável em `3c9ef17`, os mesmos 21 mutantes do ciclo 3, um por vez, só
+`tests/test_web_*.py`; worktree removido depois.
+
+| # | Mutação | Morto? |
+| - | ------- | ------ |
+| Mb3 | `startswith('/social')` (sem a barra) | ✅ Morto (`test_ml_social_so_no_primeiro_segmento_do_path[.../socialite-kit/...]`) |
+| Mb4 | `'/social/' in p.path` | ✅ Morto (`test_ml_social_so_no_primeiro_segmento_do_path[.../kit/social/...]`) |
+| Me5 | `nao_avaliadas = lidas - validas` | ✅ Morto (`test_nao_avaliadas_conta_tambem_as_invalidas_avaliadas`) |
+| Mf3 | `avaliadas` só para as válidas | ✅ Morto (`test_nao_avaliadas_conta_tambem_as_invalidas_avaliadas`) |
+| Ma, Mb1, Mb2, Mc, Md, Md2, Me1–Me4, Me6, Mf1, Mf2, Mg1–Mg3, Mh | os 17 já mortos no ciclo 3 | ✅ Todos mortos de novo |
+
+**Placar do ciclo 4**: 21/21 mortos; nenhum equivalente.
+
+Gates do ciclo 4 (árvore real em `3c9ef17`):
+- `cd tools && python -m pytest -q tests/test_web_*.py` → **181 passed** (178 + 3 novos).
+- `cd tools && python -m ruff check vps/ tests/ capture-web-apoio/` → **All checks passed!**
+- Suíte inteira não rodada de novo: o ciclo só acrescenta testes `test_web_*`.
+- `git status --porcelain` da árvore real: só `M .specs/features/BSV-66/validation.md`.
+
+---
+
+## Ciclo 3: achados do teste real do dono (30/11), `2d47019..3eb9ca0`
+
+Código mudado: só `tools/capture-web-apoio/webapoio/url.py` e `webapoio/rodada.py`, mais README, spec e
+tasks (T8 ✅). `webapoio/http.py` sem diff (`git diff 2d47019..3eb9ca0 --stat -- .../http.py` vazio).
+
+### Outcome check
+
+| Item do dono | Esperado | Evidência (código; teste) | Resultado |
+| ------------ | -------- | ------------------------- | --------- |
+| 1. ML `/social/` → `ml_social`, permanente | `mercadolivre.com.br` com path `/social/<perfil>` ou `/social/<perfil>/lists/<id>` descartado; entra em `vistas.json` | código `tools/capture-web-apoio/webapoio/url.py:56-58`, `webapoio/rodada.py:33` (`PERMANENTES`); teste `tools/tests/test_web_url.py:148-154` (as duas formas + `/social`, tripla inteira `(None, None, 'ml_social')`), `:157-159` (`/kit-social/p/MLB…` continua produto); fim a fim `tools/tests/test_web_filtros.py:250-260` (`meli.la` → `/social/perfil` e redirect Promobit → `/social/outro/lists/77`: `banco.gravadas == []`, `{'ml_social': 2}`, `sorted(novas_vistas) == ['PECHINCHOU:1:produto-1', 'PROMOBIT:2']`) | ✅ PASS (ver Fix 6: fronteira do prefixo) |
+| 2. `a.co` encurtador da Amazon | `a.co/d/<id>` resolvido pelo `Location` → `amazon.com.br/dp/<ASIN>` limpa | código `webapoio/url.py:39`; teste `tools/tests/test_web_url.py:162-168` (`eh_encurtador`, um pedido, `limpar(final) == ('AMAZON', 'https://www.amazon.com.br/dp/B0FP8KDP36', None)`); fim a fim `tools/tests/test_web_filtros.py:263-268` (Pelando, URL gravada inteira sem `tag=`, `abrir.urls == [PEL, 'https://a.co/d/abc123']`) | ✅ PASS |
+| 3. 429 inalterado (sem espera, retry nem troca de UA) | mesmo comportamento de `2d47019` | `webapoio/http.py` sem diff; `webapoio/rodada.py:158-166` só acrescenta o laço do `nao_avaliadas` depois de `site.parado = True`; teste `tools/tests/test_web_rodada.py:309` (`abrir.urls == [PRO, RED.format(10)]`: nenhuma requisição depois do 429), `:312` (mensagem inteira), `:95`, `:104` (testes antigos intactos) | ✅ PASS |
+| 3a. `nao_avaliadas` no `[resumo]` quando o site para | `lidas=12` com 1 descarte antes do 429 → `nao_avaliadas=11`; só aparece quando > 0 | código `webapoio/rodada.py:47-48`, `:164-165`, `:190`, `:290-292`; teste `tools/tests/test_web_rodada.py:304-312` (linha inteira `'[resumo] Promobit /: lidas=12 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1 ids=[]'`), `:315-323` (dois menus, ambos com `nao_avaliadas=2`, linhas inteiras); linha sem o campo: `:296-301` (resumo da fixture do Pelando, inteira) | ✅ PASS (ver Fix 5: "avaliada" ≠ "válida") |
+| 3b. README: `--simular` conta no limite do redirect | aviso para não rodar `--simular` e rodada real em seguida | `tools/capture-web-apoio/README.md:67-68`; exemplo do resumo com `nao_avaliadas` e explicação em `:89-92`; `ml_social` na tabela de descartes `:99` | ✅ PASS |
+
+Linhas e mensagens comparadas inteiras (lição 14): ✅ (`test_web_rodada.py:310-312`, `:320-323`).
+
+### Discrimination sensor (ciclo 3)
+
+Worktree descartável (`git worktree add --detach <scratchpad>/mut66c3 3eb9ca0`), um mutante por vez,
+só `tests/test_web_*.py`; worktree removido depois (`git worktree remove --force`).
+
+| # | File:line | Mutação | Morto? |
+| - | --------- | ------- | ------ |
+| Ma | `webapoio/url.py:56-58` | `/social/` aceito (bloco removido) | ✅ Morto (`test_ml_social_*`) |
+| Mb1 | `webapoio/url.py:56` | só o prefixo `/social/` (sem `== '/social'`) | ✅ Morto (`test_ml_social_descarta[.../social]`) |
+| Mb2 | `webapoio/url.py:56` | só `== '/social'` | ✅ Morto |
+| Mb3 | `webapoio/url.py:56` | `startswith('/social')` (sem a barra) | ❌ Sobreviveu → Fix 6 |
+| Mb4 | `webapoio/url.py:56` | `'/social/' in p.path` (em qualquer posição) | ❌ Sobreviveu → Fix 6 |
+| Mc | `webapoio/rodada.py:33` | `ml_social` fora de `PERMANENTES` | ✅ Morto (`test_ml_social_por_encurtador_...`) |
+| Md | `webapoio/url.py:39` | `a.co` fora da lista | ✅ Morto (`test_a_co_do_pelando_...`) |
+| Md2 | `webapoio/url.py:39` | `a.co` → `www.a.co` | ✅ Morto |
+| Me1 | `webapoio/rodada.py:164-165` | `nao_avaliadas` não calculado na parada | ✅ Morto |
+| Me2 | `webapoio/rodada.py:165` | `lidas - avaliadas - 1` | ✅ Morto |
+| Me3 | `webapoio/rodada.py:165` | `lidas - avaliadas + 1` | ✅ Morto |
+| Me4 | `webapoio/rodada.py:164-165` | só o menu corrente | ✅ Morto (`test_resumo_conta_nao_avaliadas_em_todos_os_menus_lidos_do_site`) |
+| Me5 | `webapoio/rodada.py:165` | `lidas - validas` | ❌ Sobreviveu → Fix 5 |
+| Me6 | `webapoio/rodada.py:165` | `len(ofertas) - pos` (conta a oferta do 429 como avaliada) | ✅ Morto |
+| Mf1 | `webapoio/rodada.py:190` | `avaliadas += 1` antes do `_avaliar` (a do 429 conta) | ✅ Morto |
+| Mf2 | `webapoio/rodada.py:190` | `avaliadas` nunca incrementado | ✅ Morto |
+| Mf3 | `webapoio/rodada.py:190` | `avaliadas` só para as válidas | ❌ Sobreviveu → Fix 5 |
+| Mg1 | `webapoio/rodada.py:290` | linha sem `nao_avaliadas` | ✅ Morto |
+| Mg2 | `webapoio/rodada.py:290` | `nao_avaliadas=0` sempre exibido | ✅ Morto (resumo da fixture) |
+| Mg3 | `webapoio/rodada.py:292` | campo depois de `descartes:` | ✅ Morto |
+| Mh | `webapoio/rodada.py:163` | sem `site.parado = True` (regressão do 429/403) | ✅ Morto |
+
+**Placar do ciclo 3**: 17/21 mortos; 4 sobreviventes não equivalentes (Me5 e Mf3 são a mesma lacuna; Mb3 e
+Mb4 também).
+
+### Gates do ciclo 3 (árvore real em `3eb9ca0`)
+- `cd tools && python -m pytest -q tests/test_web_*.py` → **178 passed** (169 + 9 novos).
+- `cd tools && python -m ruff check vps/ tests/ capture-web-apoio/` → **All checks passed!**
+- Suíte inteira não rodada de novo pelo Verifier (o autor relata 962 passed, 44 skipped); o ciclo só muda `capture-web-apoio/` e `test_web_*`.
+- Nenhum teste removido ou enfraquecido (diff de testes só acrescenta).
+- `git status --porcelain` da árvore real: só `validation.md`.
+
+### Fix plans do ciclo 3 (fechados em `3c9ef17`, ciclo 4)
+
+#### Fix 5: "avaliada" distinta de "válida" no `nao_avaliadas` — Minor
+- **Causa**: nos dois testes novos a oferta avaliada antes da parada é válida (`loja_fora` não está em `INVALIDAS`), então `avaliadas == validas` e `lidas - validas` passa igual. Uma oferta inválida avaliada seria contada como "não avaliada".
+- **Tarefa**: em `tools/tests/test_web_rodada.py`, variar `test_resumo_conta_nao_avaliadas_quando_o_site_para` com uma oferta Promobit inválida (`oferta_promobit(2, status='FINISHED')`) antes do 429: linha inteira `lidas=13 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1, status=1 ids=[]`.
+
+#### Fix 6: fronteira do prefixo `/social/` — Minor
+- **Causa**: o teste de não-social usa `/kit-social/...`, que não começa com `/social` nem contém `/social/`.
+- **Tarefa**: em `tools/tests/test_web_url.py:157`, acrescentar `https://www.mercadolivre.com.br/socialite-kit/p/MLB123456` (mata `startswith('/social')`) e `https://www.mercadolivre.com.br/kit/social/p/MLB123456` (mata `'/social/' in path`), ambos com a tripla inteira `('MERCADO LIVRE', <url>, None)`.
+
+---
+
 ## Discrimination Sensor (ciclo 1)
 
 Feito num worktree descartável (`git worktree add --detach <scratchpad>/mut66 972e27f`), um mutante por vez,
@@ -220,6 +332,13 @@ antes e depois.
 
 ## Bloqueia o merge (execução real do dono; não são falhas desta verificação)
 
+**Estado em 30/11:** o dono rodou os passos 1–5 com `2d47019`: PASS, com 4 achados (ML `/social/`, `a.co`,
+`nao_avaliadas` no resumo e o aviso do `--simular` no README), tratados em `3eb9ca0` (ciclo 3), com testes completados em `3c9ef17` (ciclo 4). **Ainda
+bloqueia:** reteste real das correções com o código da PR (uma rodada que passe por um `/social/` ou `a.co`,
+se aparecer, e o resumo depois de um 429), mais o passo 6 (evidência redigida).
+
+Passos originais:
+
 Spec, "Real" 1–6, no PC do dono, com o código da branch da PR:
 1. `sql/bsv-66-usuario.sql` aplicado; `python main.py --simular` → resumo dos três sites com ofertas válidas e nenhuma gravação (confere também o `UNION ALL` da consulta de já vista no Oracle real).
 2. `python main.py` → até 30 linhas com `DS_TIPO_ORIGEM='CAPTURA WEB'`; nenhuma `DS_URL_ORIGEM` com `tag=`, `utm_`, `matt_` ou encurtador.
@@ -240,15 +359,18 @@ Spec, "Real" 1–6, no PC do dono, com o código da branch da PR:
 | GRV-01 | ✅ Verified (ciclo 2) |
 | COT-01, GRV-02, AVI-01, ROD-01 | ✅ Verified (AVI-01/resumo: Fix 3) |
 | OPS-01, OPS-02, CFG-01 | ✅ Verified (OPS-01 completo só em Real 5) |
+| URL-01/URL-03 (ciclo 3: `ml_social`, `a.co`) | ✅ Verified (ciclo 4) |
+| AVI-01 (ciclo 3: `nao_avaliadas`) | ✅ Verified (ciclo 4) |
 
 ---
 
 ## Summary
 
-**Overall**: ✅ Pronto do lado do código e dos testes; o merge espera a execução real do dono (Real 1–6).
+**Overall**: ✅ PASS no ciclo 4: código dos 4 achados do dono correto, 429 inalterado e todos os mutantes
+não equivalentes mortos. O merge espera o reteste real do dono com o código da PR.
 
-**Spec-anchored check**: 19/19 critérios de aceite com o valor da spec; 6/6 regras.
-**Sensor**: ciclo 1 com 31/35 mortos; ciclo 2 com os 4 sobreviventes mortos, mais 5 novos (3 mortos, 2 equivalentes).
-**Gate**: 169 passed (`test_web_*.py`); ruff limpo.
+**Spec-anchored check**: 19/19 critérios de aceite; 6/6 regras; 5/5 itens do dono (ciclos 3–4).
+**Sensor**: ciclo 1 31/35; ciclo 2 9/9 (+2 equivalentes); ciclo 3 17/21; ciclo 4 21/21.
+**Gate**: 181 passed (`test_web_*.py`); ruff limpo.
 
-**Próximo passo**: execução real do dono (Real 1–6) com a branch da PR, antes do merge.
+**Próximo passo**: reteste real do dono (correções de 30/11 e passo 6, evidência redigida), antes do merge.
