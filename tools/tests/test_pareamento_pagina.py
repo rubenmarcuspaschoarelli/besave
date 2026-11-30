@@ -182,3 +182,37 @@ def test_tela_do_qr_no_meio_do_rodizio(abrir):  # RLG-01: os mesmos seletores da
     assert not p.tela_de_login(page)
     page.evaluate("document.getElementById('raiz').innerHTML = document.getElementById('t-qr').innerHTML")
     assert p.tela_de_login(page)
+
+
+# --- BSV-67b SWP-01/02 com o Chromium: a pagina troca o data-link-code enquanto espera ---------------------
+
+
+def test_vinculo_reenvia_o_codigo_que_a_pagina_trocou(abrir, tmp_path, capsys):  # SWP-01, SWP-02
+    page, tela = abrir("pt")
+    t = [datetime(2026, 11, 27, 15, 0, tzinfo=UTC)]
+    voltas = [0]
+    enviados = []
+
+    def dormir(s):
+        t[0] += timedelta(seconds=s)
+        voltas[0] += 1
+        if voltas[0] == 2:          # antes da 3a volta
+            page.evaluate("""document.querySelector('[data-testid="link-with-phone-number-code-cells"]')
+                             .setAttribute('data-link-code', 'N,O,V,O,1,2,3,4')""")
+        if t[0] >= datetime(2026, 11, 27, 15, 1, tzinfo=UTC):
+            page.evaluate("document.getElementById('raiz').innerHTML = '<div id=\"pane-side\"></div>'")
+
+    p.Vinculo(tela, NUMERO, 10, p.Teto(tmp_path / "d.json"), enviados.append, lambda: None,
+              relogio=lambda: t[0], dormir=dormir).aguardar()
+    assert enviados == [
+        ("WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
+         "Conectar com numero de telefone e digite TEST-E123 (pedido as 12:00, Brasilia; vale ate 12:10; "
+         "use so este, os anteriores nao valem mais)."),
+        ("WhatsApp trocou o codigo. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > "
+         "Conectar com numero de telefone e digite NOVO-1234 (mostrado as 12:00, Brasilia; use so este, "
+         "os anteriores nao valem mais)."),
+        "WhatsApp: vinculado de novo; captura retomada."]
+    assert json.loads((tmp_path / "d.json").read_text(encoding="utf-8")) == ["2026-11-27T15:00:00Z"]
+    assert "[sessao] o WhatsApp trocou o codigo (o anterior durou 10 s); enviado ao Telegram." in \
+        capsys.readouterr().out.splitlines()
+    assert page.evaluate("window.__avancos") == 1

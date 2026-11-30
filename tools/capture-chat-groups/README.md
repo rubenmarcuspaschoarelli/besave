@@ -18,6 +18,9 @@ vincular (QR, número ou código). Na tela de vincular:
 2. **Pede o código de pareamento.** Sem cópia, ou se a cópia também cair na tela de login, clica em "Entrar com
    número de telefone", informa `pareamento.numero`, avança e manda o código de 8 caracteres pelo Telegram.
    O robô **fica vivo** esperando (batimento `fase: "pareamento"`, prazo de 15 min); o vigia não reinicia.
+   O WhatsApp Web troca o código sozinho enquanto espera (teste real de 29/11): o robô relê a página a cada 5 s
+   e manda o código novo ao Telegram (até 6 trocas por pedido). **Digite sempre a última mensagem**; a troca não
+   muda o "vale ate" do pedido nem conta no limite de códigos.
 3. **Sem `pareamento.numero`:** não clica em nada, avisa para ler o QR pela tela VNC `:2` e espera vivo.
 4. **Bloqueio do WhatsApp** (modal "Muitas tentativas incorretas", teste real de 29/11): o robô clica em OK e
    fica `pareamento.bloqueio_min` (padrão 60) sem pedir código, ainda esperando vivo; o QR lido pelo VNC
@@ -31,6 +34,7 @@ vincular (QR, número ou código). Na tela de vincular:
 |---|---|
 | `WhatsApp: sessao perdida e restaurada da copia de DD/MM HH:MM (sem acao).` | nada; a captura seguiu. Conferir depois se algo desvinculou o aparelho. |
 | `WhatsApp desconectado. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (pedido as HH:MM, Brasilia; vale ate HH:MM; use so este, os anteriores nao valem mais).` | no celular do número configurado, seguir o caminho e digitar **este** código antes do "vale ate". Código vencido ou anterior conta como tentativa incorreta e leva ao bloqueio abaixo. |
+| `WhatsApp trocou o codigo. No celular: WhatsApp > Aparelhos conectados > Conectar aparelho > Conectar com numero de telefone e digite ABCD-EFGH (mostrado as HH:MM, Brasilia; use so este, os anteriores nao valem mais).` | digitar **este** código (o último que chegou); o anterior já não vale. O prazo continua o "vale ate" do pedido. |
 | `WhatsApp: vinculado de novo; captura retomada.` | nada (vale para o código e para o QR lido no VNC). |
 | `WhatsApp bloqueou novos codigos (muitas tentativas incorretas); proximo pedido as HH:MM (Brasilia). Para voltar ja: ler o QR pela tela VNC :2.` | esperar o horário (o robô pede sozinho) ou ler o QR pela tela VNC `:2`. |
 | `WhatsApp desconectado: limite de codigos atingido; proximo pedido as HH:MM (Brasilia).` | esperar o horário (no máximo 3 códigos por hora cheia e 12 por dia, hora de Brasília: o WhatsApp pode bloquear vínculo por excesso de tentativas), ou ler o QR pelo VNC. |
