@@ -30,7 +30,7 @@ TITULO_MAX = 350
 # Descartes que não voltam numa rodada seguinte: entram no estado local com as gravadas.
 # Fora: futura, sem_url, encurtador_nao_resolvido, erro_banco, erro_insert (podem dar certo depois).
 PERMANENTES = {'gravada', 'incompleta', 'status', 'tipo', 'oculta', 'tipo_preco', 'preco_texto', 'antiga',
-               'loja_fora', 'url_invalida', 'url_longa', 'vista_rodada', 'vista_fila', 'vista_oferta',
+               'loja_fora', 'url_invalida', 'url_longa', 'ml_social', 'vista_rodada', 'vista_fila', 'vista_oferta',
                'mesmo_titulo', 'sem_preco'}
 INVALIDAS = {'incompleta', 'status', 'tipo', 'oculta', 'tipo_preco', 'preco_texto'}
 
@@ -44,6 +44,8 @@ class ResumoMenu:
     lidas: int = 0
     validas: int = 0
     gravadas: int = 0
+    avaliadas: int = 0
+    nao_avaliadas: int = 0      # só quando o site para (403/429): lidas que ficaram sem avaliação
     descartes: Counter = field(default_factory=Counter)
     ids: list = field(default_factory=list)
 
@@ -159,6 +161,8 @@ class Rodada:
                             NOMES[site.chave], e.codigo, menu.rotulo)
                 self._problema(site, f'bloqueado (HTTP {e.codigo})')
                 site.parado = True
+                for m in site.menus:
+                    m.resumo.nao_avaliadas = m.resumo.lidas - m.resumo.avaliadas
                 return False
         return False
 
@@ -183,6 +187,7 @@ class Rodada:
     def _processar(self, site, menu, oferta):
         """Avalia uma oferta; True se gravou (ou gravaria, no simular)."""
         motivo, linha = self._avaliar(site, oferta)
+        menu.resumo.avaliadas += 1
         if motivo not in INVALIDAS:
             menu.resumo.validas += 1
         if motivo in PERMANENTES and oferta.id_origem:
@@ -282,6 +287,7 @@ def linhas_resumo(resultado):
     saida = []
     for (site, rotulo), r in resultado.resumo.items():
         descartes = ', '.join(f'{k}={v}' for k, v in sorted(r.descartes.items())) or '-'
+        nao = f' nao_avaliadas={r.nao_avaliadas}' if r.nao_avaliadas else ''
         saida.append(f'[resumo] {site} {rotulo}: lidas={r.lidas} validas={r.validas} '
-                     f'gravadas={r.gravadas} descartes: {descartes} ids={r.ids}')
+                     f'gravadas={r.gravadas}{nao} descartes: {descartes} ids={r.ids}')
     return saida

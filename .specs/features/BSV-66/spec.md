@@ -39,6 +39,9 @@ ofertas de Amazon, Mercado Livre e Shopee na fila, como uma linha do WhatsApp; o
 | `--simular` sem banco | WARN e segue sem as consultas da Saída 5 | é diagnóstico; não grava nada | n |
 | Trava | `estado/rodada.lock` com `msvcrt.locking` (Windows) / `fcntl.flock`; liberada pelo SO se o processo morrer | arquivo de trava sem lock do SO ficaria preso depois de uma queda | n |
 | Menu do `config.json` fora do host do site ou em `/api/` | ignorado com WARN | regra 2 | n |
+| ML `/social/` (teste real 30/11) | descarte `ml_social`, permanente | vitrine de afiliado de terceiro, não é produto (regra 4); emenda da spec em PR de docs separada | s |
+| `a.co` (teste real 30/11) | encurtador da Amazon, resolvido pelo `Location` | Pelando perdeu 13 ofertas como `loja_fora`; emenda da spec em PR de docs separada | s |
+| `nao_avaliadas` no resumo | `lidas − avaliadas` em cada menu lido do site, só quando ele para (403/429); a linha só mostra quando > 0 | pedido do dono em 30/11 | s |
 | `--remover` no `agendar.ps1` | aceita `--remover` e `-Remover` | a spec escreve `--remover` | n |
 
 **Open questions:** none.

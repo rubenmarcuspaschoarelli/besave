@@ -143,3 +143,26 @@ def test_cupons_regra_4_3(caplog):
 def test_ds_cupom():
     assert ds_cupom(['A', 'B']) == 'A|B'
     assert ds_cupom([]) is None
+
+
+@pytest.mark.parametrize('url', [
+    'https://www.mercadolivre.com.br/social/perfilterceiro?matt_tool=123&forceInApp=true',
+    'https://www.mercadolivre.com.br/social/perfilterceiro/lists/abc-123?matt_word=x',
+    'https://mercadolivre.com.br/social',
+])
+def test_ml_social_descarta(url):
+    assert limpar(url) == (None, None, 'ml_social')
+
+
+def test_ml_com_social_fora_do_inicio_do_path_e_produto():
+    assert limpar('https://www.mercadolivre.com.br/kit-social/p/MLB123456') == \
+        ('MERCADO LIVRE', 'https://www.mercadolivre.com.br/kit-social/p/MLB123456', None)
+
+
+def test_a_co_e_encurtador_da_amazon():
+    assert eh_encurtador('https://a.co/d/0bXyZ12')
+    loc = Location({'https://a.co/d/0bXyZ12':
+                    'https://www.amazon.com.br/dp/B0FP8KDP36?tag=terceiro-20&linkCode=ml1'})
+    final = resolver_encurtador('https://a.co/d/0bXyZ12', loc)
+    assert loc.pedidos == ['https://a.co/d/0bXyZ12']
+    assert limpar(final) == ('AMAZON', 'https://www.amazon.com.br/dp/B0FP8KDP36', None)

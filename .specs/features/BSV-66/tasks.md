@@ -11,6 +11,9 @@ T4 → T5 → T6
 ### Phase 3: Correções do Verifier (ciclo 1)
 T7
 
+### Phase 4: Achados do teste real do dono (30/11, 2d47019)
+T8
+
 ```
 T1 → T2
 T2 → T3
@@ -18,6 +21,7 @@ T3 → T4
 T4 → T5
 T5 → T6
 T6 → T7
+T7 → T8
 ```
 
 ## Test Coverage Matrix
@@ -92,4 +96,12 @@ T6 → T7
 **Depends on**: T6
 **Reqs**: GRV-01, LER-03, FIL-02
 **Tests**: `tools/tests/test_web_filtros.py`, `tools/tests/test_web_extrair.py`, `tools/tests/test_web_rodada.py`
+**Gate**: `cd tools && python -m pytest -q tests/test_web_*.py`
+
+### T8: ML /social/, a.co e nao_avaliadas (teste real 30/11) ✅
+**What**: `url.limpar` descarta `ml_social` (mercadolivre.com.br com path `/social` ou `/social/...`; permanente, entra no estado local); `a.co` na lista de encurtadores; `[resumo]` com `nao_avaliadas=N` quando o site para (403/429); README: `--simular` conta no limite do redirect do Promobit. Tratamento do 429 inalterado (sem espera, retry nem troca de User-Agent).
+**Where**: `tools/capture-web-apoio/webapoio/url.py`
+**Depends on**: T7
+**Reqs**: URL-01, URL-02, URL-03, AVI-01
+**Tests**: `tools/tests/test_web_url.py`, `tools/tests/test_web_filtros.py`, `tools/tests/test_web_rodada.py`
 **Gate**: `cd tools && python -m pytest -q tests/test_web_*.py`

@@ -36,13 +36,13 @@ def eh_encurtador(url):
     if p is None:
         return False
     host = p.hostname.lower()
-    if host in ('meli.la', 'amzn.to', 's.shopee.com.br'):
+    if host in ('meli.la', 'amzn.to', 'a.co', 's.shopee.com.br'):
         return True
     return host in ('mercadolivre.com', 'www.mercadolivre.com') and p.path.startswith('/sec/')
 
 
 def limpar(url):
-    """-> (loja, url_limpa, None) ou (None, None, motivo) com motivo loja_fora|url_invalida|url_longa."""
+    """-> (loja, url_limpa, None) ou (None, None, motivo): loja_fora|url_invalida|url_longa|ml_social."""
     p = _partes(url)
     if p is None:
         return None, None, 'url_invalida'
@@ -53,6 +53,9 @@ def limpar(url):
             return None, None, 'url_invalida'
         loja, limpa = AMAZON, f'https://www.amazon.com.br/dp/{m.group(1).upper()}'
     elif _dominio(host, 'mercadolivre.com.br'):
+        if p.path == '/social' or p.path.startswith('/social/'):
+            # vitrine de afiliado de terceiro (perfil ou lista), não é produto
+            return None, None, 'ml_social'
         loja, limpa = MERCADO_LIVRE, f'{p.scheme.lower()}://{host}{p.path or "/"}'
     elif host in ('shopee.com.br', 'www.shopee.com.br'):
         m = _SHP_PRODUCT.match(p.path) or _SHP_I.match(p.path) or _SHP_GERAL.match(p.path)

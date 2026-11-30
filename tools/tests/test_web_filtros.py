@@ -245,3 +245,24 @@ def test_promobit_sem_url_nao_entra_no_estado_local():
              'https://www.promobit.com.br/Redirect/to/2/': Resposta(200, '<html>sem link</html>')}
     _, rodada, _, _ = rodar(rotas, cfg(('PROMOBIT',)))
     assert rodada.novas_vistas == {}
+
+
+def test_ml_social_por_encurtador_e_por_redirect_descarta_e_entra_no_estado_local():
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo_pechinchou(1, url='https://meli.la/vitrine')])),
+             'https://meli.la/vitrine': Resposta(302, location=(
+                 'https://www.mercadolivre.com.br/social/perfilterceiro?matt_tool=1')),
+             PRO: Resposta(200, pagina_promobit([oferta_promobit(2, dominio='mercadolivre.com.br')])),
+             'https://www.promobit.com.br/Redirect/to/2/': Resposta(200, redirect_promobit(
+                 'https://www.mercadolivre.com.br/social/outro/lists/77?matt_word=p'))}
+    res, rodada, _, banco = rodar(rotas, cfg(('PROMOBIT', 'PECHINCHOU')))
+    assert banco.gravadas == []
+    assert _descartes(res) == {'ml_social': 2}
+    assert sorted(rodada.novas_vistas) == ['PECHINCHOU:1:produto-1', 'PROMOBIT:2']
+
+
+def test_a_co_do_pelando_resolvido_e_gravado_limpo():
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(1, url='https://a.co/d/abc123')])),
+             'https://a.co/d/abc123': Resposta(301, location='https://www.amazon.com.br/dp/B0ACO00001?tag=x-20')}
+    _res, _, abrir, banco = rodar(rotas)
+    assert [g['url'] for g in banco.gravadas] == ['https://www.amazon.com.br/dp/B0ACO00001']
+    assert abrir.urls == [PEL, 'https://a.co/d/abc123']

@@ -299,3 +299,25 @@ def test_resumo_lidas_validas_gravadas_e_descartes_da_fixture():
     assert linhas_resumo(res) == [
         ('[resumo] Pelando /recentes: lidas=6 validas=4 gravadas=3 descartes: loja_fora=1, status=1, tipo=1 '
         'ids=[1001, 1002, 1003]')]
+
+
+def test_resumo_conta_nao_avaliadas_quando_o_site_para():
+    from webapoio.rodada import linhas_resumo
+    ofs = [oferta_promobit(1, dominio='magazineluiza.com.br')] + [oferta_promobit(10 + i) for i in range(11)]
+    rotas = {PRO: Resposta(200, pagina_promobit(ofs)), RED.format(10): Resposta(429)}
+    res, _, abrir, _ = rodar(rotas, cfg(('PROMOBIT',)))
+    assert abrir.urls == [PRO, RED.format(10)]
+    assert linhas_resumo(res) == [
+        '[resumo] Promobit /: lidas=12 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1 ids=[]']
+    assert mensagem(res) == 'Captura web: Promobit bloqueado (HTTP 429). Gravadas 0 oferta(s).'
+
+
+def test_resumo_conta_nao_avaliadas_em_todos_os_menus_lidos_do_site():
+    from webapoio.rodada import linhas_resumo
+    rotas = _rotas_tres_sites(n=3)
+    rotas[RED.format(301)] = Resposta(403)  # 3º turno: volta ao menu / e o 2º redirect dele é recusado
+    res, *_ = rodar(rotas, cfg(('PROMOBIT',), menus=MENUS2))
+    assert linhas_resumo(res) == [
+        '[resumo] Promobit /: lidas=3 validas=1 gravadas=1 nao_avaliadas=2 descartes: - ids=[1001]',
+        ('[resumo] Promobit /promocoes/recentes/: lidas=3 validas=1 gravadas=1 nao_avaliadas=2 descartes: - '
+        'ids=[1002]')]

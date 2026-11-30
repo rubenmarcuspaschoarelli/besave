@@ -63,6 +63,9 @@ Uma vez, como ADMIN: `sql\bsv-66-usuario.sql` (pede a senha na variável `&senha
 ```
 
 No `--simular` as consultas de "já vista" no banco rodam (só leitura); sem banco, elas são puladas com WARN.
+
+**Atenção:** o `--simular` também chama o `/Redirect/to/{id}/` do Promobit, que conta no limite do site
+(429 depois de ~30 redirects em ~10 min no teste de 30/11). Não rode `--simular` e uma rodada real em seguida.
 Uma rodada por vez: a segunda instância sai com código 2. Saída 1 = banco fora do ar.
 
 ### Agendamento
@@ -83,13 +86,17 @@ no horário = rodada perdida), sem repetição, limite de 30 min. Usa `.venv\Scr
 
 ```
 [resumo] Promobit /: lidas=8 validas=5 gravadas=3 descartes: loja_fora=1, vista_local=1 ids=[41230, 41231, 41233]
+[resumo] Promobit /promocoes/recentes/: lidas=12 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1 ids=[]
 ```
+
+`nao_avaliadas` só aparece quando o site parou (403/429): ofertas lidas que ficaram sem avaliação nessa rodada.
 
 | descarte | significado |
 |---|---|
 | `status`, `tipo`, `oculta`, `tipo_preco`, `preco_texto`, `incompleta` | inválida pela tabela do site (encerrada, cupom sem produto, preço "a partir de"...) |
 | `antiga` / `futura` | publicada há mais de `idade_max_horas` (24) / mais de 10 min no futuro |
 | `loja_fora`, `url_invalida`, `url_longa` | não é Amazon/ML/Shopee, URL sem produto, URL limpa > 350 |
+| `ml_social` | vitrine de afiliado de terceiro no Mercado Livre (`/social/<perfil>`, `/social/<perfil>/lists/<id>`): não é produto |
 | `sem_url`, `encurtador_nao_resolvido` | redirect do Promobit sem link; encurtador sem `Location` em 3 saltos |
 | `vista_local`, `vista_rodada`, `vista_fila`, `vista_oferta`, `mesmo_titulo` | já vista (os 4 casos) |
 | `sem_preco` | preço ausente ou zero |
