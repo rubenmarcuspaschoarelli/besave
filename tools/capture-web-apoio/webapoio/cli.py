@@ -10,7 +10,14 @@ from datetime import UTC, datetime
 from .alerta import Avisador
 from .banco import Banco
 from .config import carregar
-from .estado import Trava, TravaOcupada, gravar_pausas, gravar_vistas, ler_pausas, ler_vistas
+from .estado import (
+    Trava,
+    TravaOcupada,
+    gravar_pausas,
+    gravar_vistas,
+    ler_pausas,
+    ler_vistas,
+)
 from .http import Http
 from .rodada import Rodada, linhas_resumo, mensagem
 
