@@ -20,6 +20,14 @@ O link que vai para o site é sempre o oficial, gerado pelo robô das lojas no p
 (`DS_URL_AFILIADO`); oferta sem ele não é publicada (CONTRATO §10.1). A marca de afiliado dos sites de
 origem é tirada da URL antes de gravar mesmo assim (Saída 4).
 
+**Emenda de 30/11 (teste real na branch da PR #136):**
+- `a.co` entra nos encurtadores (Saída 4). O Pelando perdeu 13 ofertas da Amazon como `loja_fora`.
+- A vitrine `/social/` do Mercado Livre é descartada (Saída 4). Pechinchou e Promobit levavam ao ML por ela, e ela
+  foi gravada 5 vezes: não é produto, sempre termina em `pagina_sem_produto` e volta a cada rodada.
+- O resumo conta as ofertas não avaliadas quando o site para (Saída 7).
+- O README ganha a nota do `--simular` no Promobit (Saída 10). O redirect do Promobit respondeu 429 depois de
+  ~30 chamadas em 10 min e continuou bloqueado 73 min depois.
+
 ## Saídas
 
 ### 1. Leitura dos sites (só `urllib.request`)
@@ -93,6 +101,7 @@ em **todos** os itens) = **erro de estrutura** do menu (Saída 7), nunca exceç�
 2. publicada na origem há mais de `idade_max_horas` (padrão **24**) ou no futuro além de 10 min;
 3. loja fora de Amazon, Mercado Livre e Shopee, pelo domínio da URL limpa (Saída 4) — no Promobit, primeiro
    por `storeDomain` (`amazon.com.br`, `mercadolivre.com.br`, `shopee.com.br`) para não gastar redirect;
+   vitrine `/social/` do Mercado Livre = `ml_social` (Saída 4);
 4. já vista (Saída 5);
 5. preço por ausente ou ≤ 0.
 
@@ -102,10 +111,14 @@ Antes de qualquer gravação ou comparação:
 | loja (`DS_LOJA`) | aceita | grava |
 |---|---|---|
 | `AMAZON` | `amazon.com.br` com `/dp/{ASIN}`, `/gp/product/{ASIN}` ou `/gp/aw/d/{ASIN}` | `https://www.amazon.com.br/dp/{ASIN}` |
-| `MERCADO LIVRE` | `mercadolivre.com.br` (e subdomínios) | esquema + host + caminho, sem query nem `#` |
+| `MERCADO LIVRE` | `mercadolivre.com.br` (e subdomínios), **exceto** caminho começando por `/social/` | esquema + host + caminho, sem query nem `#` |
 | `SHOPEE` | `shopee.com.br` com `/product/{shop}/{item}`, `/{qualquer}/{shop}/{item}` ou `-i.{shop}.{item}` | `https://shopee.com.br/product/{shop}/{item}` |
 
-Encurtadores (`meli.la`, `amzn.to`, `s.shopee.com.br`, `mercadolivre.com/sec/`): **uma** requisição sem
+Vitrine de afiliado do Mercado Livre (`mercadolivre.com.br/social/<perfil>` e `/social/<perfil>/lists/<id>`,
+depois de resolver o encurtador) = descarte `ml_social`, permanente como `loja_fora`: entra no estado local
+(Saída 5). Não é produto e carrega a marca de afiliado de terceiro (regra 4).
+
+Encurtadores (`meli.la`, `amzn.to`, `a.co`, `s.shopee.com.br`, `mercadolivre.com/sec/`): **uma** requisição sem
 seguir redirect (`HTTPRedirectHandler` desligado), lê o `Location` (até 3 saltos) e limpa. Não resolveu =
 descarta (`encurtador_nao_resolvido`), nunca grava o link curto de terceiro. URL limpa > 350 caracteres =
 descarta. A URL de origem com marca de terceiro (`tag=`, `matt_`, `utm_`…) **nunca** vai para log nem banco.
@@ -153,6 +166,8 @@ gravadas ficam) e avisa.
   **sem** conectar ao banco para gravar (as consultas da Saída 5 rodam, só leitura) e sem atualizar o estado
   local. Uma rodada por vez (arquivo de trava; segunda instância sai com código 2).
 - **Resumo** no log, por site e menu: lidas, válidas, gravadas, descartes por motivo, ids da fila gravados.
+  Quando o site para na rodada (bloqueio, sem resposta), as ofertas lidas e ainda não avaliadas aparecem
+  como `nao_avaliadas=N`: lidas = válidas + inválidas + `nao_avaliadas`.
 - **Telegram** (bloco `alerta` do `config.json`, mesmo formato do robô das lojas; vazio = só log), **uma
   mensagem por rodada**, só quando houver problema:
   `Captura web: <site> <problema>[; <site> <problema>]. Gravadas N oferta(s).` com `<problema>` em
@@ -185,7 +200,9 @@ Conexão como no robô das lojas (`modo` thick/thin, `dsn` do wallet, `config_di
 `idade_max_horas`, `sites` (por site: `habilitado` e lista de menus). Chave inválida = padrão com WARN.
 README: o que faz, instalação no Windows (venv, `pip install -r requirements.txt`), usuário do banco,
 agendamento, `--simular`, como ler o resumo e o que fazer com cada aviso (mudança de HTML = atualizar a
-fixture e o extrator).
+fixture e o extrator). Nota: o `--simular` também chama o redirect do Promobit e conta no limite do site;
+não rodar `--simular` e uma rodada real em seguida. Nenhum retry, espera extra ou troca de `user_agent`
+contra o 429: a decisão sobre o Promobit é do dono, depois de alguns dias de rodadas agendadas.
 
 ## Regras
 1. Sem navegador e sem dependência nova (`oracledb` já é dependência dos robôs; mesma versão).
@@ -209,7 +226,8 @@ fixture e o extrator).
   - redirect do Promobit: URL lida de `promobit_redirect.html`; sem URL → descarte;
   - URL limpa: tabela de casos (Amazon com `tag=`, `/gp/product/`, ML com `#`/query, Shopee nos três
     formatos, domínio fora, > 350) com a saída inteira; encurtador com `Location` simulado (1 e 3 saltos,
-    sem `Location` → descarte);
+    sem `Location` → descarte); `a.co/d/<id>` → `https://www.amazon.com.br/dp/<ASIN>`; ML `/social/<perfil>`
+    e `/social/<perfil>/lists/<id>` (direto e por `meli.la`) → `ml_social`, que entra no estado local;
   - idade: relógio fixo; 23 h 59 entra, 24 h 01 sai, futuro > 10 min sai;
   - já vista: cada um dos 4 casos pula; preço menor que a ativa entra; estado local de 8 dias é esquecido;
   - cota: `por_menu` e `teto_rodada` com rodízio (ordem das gravações comparada inteira); teto atingido = sem
@@ -217,6 +235,10 @@ fixture e o extrator).
   - `INSERT` comparado inteiro (SQL e binds), cupons pela regra §4.3 (`'25 Full'` cai, repetido sai, 6 → 5);
   - 403 → site para na rodada, outros seguem, uma mensagem; estrutura mudou → mensagem; tudo ok → nenhuma
     mensagem; mensagens comparadas inteiras;
+  - 429 no 1º redirect do Promobit com 12 lidas → linha `[resumo]` inteira com `nao_avaliadas=` e a soma
+    da Saída 7 fechando;
+  - mutantes (além dos de hoje): tirar `a.co`; aceitar `/social/`; `ml_social` fora do estado local; resumo
+    sem `nao_avaliadas`;
   - `--simular` não grava nem chama `INSERT`; segunda instância → código 2.
 - `pytest` e `ruff check` do job `tools` verdes, com `capture-web-apoio/` no `ruff` e no `conftest.py`.
 - **Real (dono, PC, branch da PR; bloqueia o merge):**
