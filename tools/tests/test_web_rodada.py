@@ -321,3 +321,14 @@ def test_resumo_conta_nao_avaliadas_em_todos_os_menus_lidos_do_site():
         '[resumo] Promobit /: lidas=3 validas=1 gravadas=1 nao_avaliadas=2 descartes: - ids=[1001]',
         ('[resumo] Promobit /promocoes/recentes/: lidas=3 validas=1 gravadas=1 nao_avaliadas=2 descartes: - '
         'ids=[1002]')]
+
+
+def test_nao_avaliadas_conta_tambem_as_invalidas_avaliadas():
+    from webapoio.rodada import linhas_resumo
+    ofs = ([oferta_promobit(1, dominio='magazineluiza.com.br'), oferta_promobit(2, status='FINISHED')]
+           + [oferta_promobit(10 + i) for i in range(11)])
+    rotas = {PRO: Resposta(200, pagina_promobit(ofs)), RED.format(10): Resposta(429)}
+    res, *_ = rodar(rotas, cfg(('PROMOBIT',)))
+    assert linhas_resumo(res) == [
+        ('[resumo] Promobit /: lidas=13 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1, status=1 '
+        'ids=[]')]

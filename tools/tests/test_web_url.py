@@ -166,3 +166,9 @@ def test_a_co_e_encurtador_da_amazon():
     final = resolver_encurtador('https://a.co/d/0bXyZ12', loc)
     assert loc.pedidos == ['https://a.co/d/0bXyZ12']
     assert limpar(final) == ('AMAZON', 'https://www.amazon.com.br/dp/B0FP8KDP36', None)
+
+
+@pytest.mark.parametrize('url', ['https://www.mercadolivre.com.br/socialite-kit/p/MLB123456',
+                                 'https://www.mercadolivre.com.br/kit/social/p/MLB123456'])
+def test_ml_social_so_no_primeiro_segmento_do_path(url):
+    assert limpar(url) == ('MERCADO LIVRE', url, None)

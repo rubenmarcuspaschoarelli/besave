@@ -12,7 +12,7 @@ T4 → T5 → T6
 T7
 
 ### Phase 4: Achados do teste real do dono (30/11, 2d47019)
-T8
+T8 → T9
 
 ```
 T1 → T2
@@ -22,6 +22,7 @@ T4 → T5
 T5 → T6
 T6 → T7
 T7 → T8
+T8 → T9
 ```
 
 ## Test Coverage Matrix
@@ -104,4 +105,12 @@ T7 → T8
 **Depends on**: T7
 **Reqs**: URL-01, URL-02, URL-03, AVI-01
 **Tests**: `tools/tests/test_web_url.py`, `tools/tests/test_web_filtros.py`, `tools/tests/test_web_rodada.py`
+**Gate**: `cd tools && python -m pytest -q tests/test_web_*.py`
+
+### T9: Testes dos sobreviventes do ciclo 3 ✅
+**What**: `nao_avaliadas` com uma inválida avaliada antes da parada (separa avaliada de válida); `/social` só no primeiro segmento do path (`/socialite-kit/`, `/kit/social/` são produto).
+**Where**: `tools/tests/test_web_rodada.py`
+**Depends on**: T8
+**Reqs**: URL-01, AVI-01
+**Tests**: `tools/tests/test_web_rodada.py`, `tools/tests/test_web_url.py`
 **Gate**: `cd tools && python -m pytest -q tests/test_web_*.py`
