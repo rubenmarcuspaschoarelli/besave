@@ -356,7 +356,6 @@ def test_ler_pausas_ilegivel(tmp_path, caplog):
 
 
 def test_ler_pausas_expirada_sai(tmp_path):
-    from datetime import UTC, timedelta
     p = tmp_path / 'pausas.json'
     passado = (AGORA - timedelta(hours=1)).isoformat().replace('+00:00', 'Z')
     p.write_text(f'{{"PROMOBIT": "{passado}"}}', encoding='utf-8')
@@ -364,7 +363,6 @@ def test_ler_pausas_expirada_sai(tmp_path):
 
 
 def test_ler_pausas_vigente(tmp_path):
-    from datetime import UTC, timedelta
     p = tmp_path / 'pausas.json'
     futuro = (AGORA + timedelta(hours=12)).isoformat().replace('+00:00', 'Z')
     p.write_text(f'{{"PROMOBIT": "{futuro}"}}', encoding='utf-8')
@@ -374,7 +372,6 @@ def test_ler_pausas_vigente(tmp_path):
 
 
 def test_gravar_pausas_atomico(tmp_path):
-    from datetime import UTC, timedelta
     p = tmp_path / 'estado' / 'pausas.json'
     futuro = AGORA + timedelta(hours=12)
     gravar_pausas(str(p), {'PROMOBIT': futuro})
@@ -386,7 +383,7 @@ def test_gravar_pausas_atomico(tmp_path):
 # -- BSV-70: teto do site, intervalo redirect, pausa -------------------------------------------------------
 
 import copy
-from datetime import UTC, timedelta
+from datetime import timedelta
 
 from webapoio.config import PADROES
 from webapoio.rodada import Rodada
@@ -399,7 +396,6 @@ def _cfg_pro(teto=4, intervalo=60, redirect_max=6, outros_sites=(), menus_pro=No
     c['teto_rodada'] = 30
     todos = list(outros_sites) + ['PROMOBIT']
     menus_outros = menus_outros or {}
-    padrao_outros = {PEL: PEL, PEC: PEC}
     for k in c['sites']:
         c['sites'][k]['habilitado'] = k in todos
         c['sites'][k]['teto'] = None
@@ -453,7 +449,7 @@ def test_teto_site_promobit_4_gravadas_outros_seguem():
     rotas[PEC] = Resposta(200, pagina_pechinchou([promo_pechinchou(500 + i) for i in range(6)]))
 
     c = _cfg_pro(teto=4, outros_sites=('PELANDO', 'PECHINCHOU'))
-    res, _, abrir, banco, _ = _rodar_bsv70(rotas, c)
+    _res, _, abrir, banco, _ = _rodar_bsv70(rotas, c)
 
     origens = [g['origem'] for g in banco.gravadas]
     assert origens.count('PROMOBIT') == 4
@@ -472,7 +468,7 @@ def test_sem_teto_promobit_sem_cap():
             f'https://www.amazon.com.br/dp/B0PROM{300 + i:04d}?tag=p-20'))
     c = _cfg_pro(teto=None)
     c['teto_rodada'] = 6
-    res, _, _, banco, _ = _rodar_bsv70(rotas, c)
+    _res, _, _, banco, _ = _rodar_bsv70(rotas, c)
     assert len(banco.gravadas) == 6
 
 
@@ -521,7 +517,6 @@ def test_intervalo_redirect_dorme_diferenca():
 
 def test_redirect_max_6_conta_descartes(caplog):
     """AC-4: redirect_max=6 com descartes (vista_fila) → 6 chamadas, não 7; nao_avaliadas no resumo."""
-    import logging
     from webapoio.rodada import linhas_resumo
 
     # 10 ofertas Promobit; primeira virarás vista logo (descarte vista_fila depois do redirect)
@@ -615,7 +610,6 @@ def test_pausa_vencida_site_volta():
 def test_pausa_linha_completa_no_log(caplog):
     """AC-7: linha de pausa exata (texto inteiro)."""
     import logging
-    from datetime import timezone
     # pausa até 2026-12-01 02:48 UTC = 01/12 23:48 Brasília
     ate_utc = AGORA.replace(year=2026, month=12, day=1, hour=2, minute=48, second=0)
     c = _cfg_pro()
@@ -654,7 +648,7 @@ def test_pelando_pechinchou_sem_teto_promobit():
         c['sites'][k]['habilitado'] = k == 'PELANDO'
         c['sites'][k]['teto'] = None
     c['sites']['PELANDO']['menus'] = [PEL]
-    res, _, _, banco, _ = _rodar_bsv70(rotas, c)
+    _res, _, _, banco, _ = _rodar_bsv70(rotas, c)
     assert len(banco.gravadas) == 8  # sem cap
 
 
