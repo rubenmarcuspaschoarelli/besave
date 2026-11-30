@@ -29,7 +29,7 @@
 
 ---
 
-### T2 — Estado: ler_pausas / gravar_pausas [ ]
+### T2 — Estado: ler_pausas / gravar_pausas [x]
 
 **Files**: `estado.py`, `test_web_rodada.py` (helper web_falso.py se necessário)
 

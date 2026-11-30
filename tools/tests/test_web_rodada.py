@@ -22,7 +22,7 @@ from web_falso import (
 )
 from webapoio import cli
 from webapoio.banco import BancoFora
-from webapoio.estado import Trava
+from webapoio.estado import Trava, gravar_pausas, ler_pausas
 from webapoio.http import Http
 from webapoio.rodada import mensagem
 
@@ -332,3 +332,47 @@ def test_nao_avaliadas_conta_tambem_as_invalidas_avaliadas():
     assert linhas_resumo(res) == [
         ('[resumo] Promobit /: lidas=13 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1, status=1 '
         'ids=[]')]
+
+
+# -- BSV-70: ler_pausas / gravar_pausas -----------------------------------------------------------------------
+
+def test_ler_pausas_ausente(tmp_path):
+    assert ler_pausas(str(tmp_path / 'nao-existe.json'), AGORA) == {}
+
+
+def test_ler_pausas_ilegivel(tmp_path, caplog):
+    import logging
+    p = tmp_path / 'pausas.json'
+    p.write_text('{invalido', encoding='utf-8')
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        resultado = ler_pausas(str(p), AGORA)
+    assert resultado == {}
+    assert any('pausas' in r.getMessage() for r in caplog.records)
+
+
+def test_ler_pausas_expirada_sai(tmp_path):
+    from datetime import UTC, timedelta
+    p = tmp_path / 'pausas.json'
+    passado = (AGORA - timedelta(hours=1)).isoformat().replace('+00:00', 'Z')
+    p.write_text(f'{{"PROMOBIT": "{passado}"}}', encoding='utf-8')
+    assert ler_pausas(str(p), AGORA) == {}
+
+
+def test_ler_pausas_vigente(tmp_path):
+    from datetime import UTC, timedelta
+    p = tmp_path / 'pausas.json'
+    futuro = (AGORA + timedelta(hours=12)).isoformat().replace('+00:00', 'Z')
+    p.write_text(f'{{"PROMOBIT": "{futuro}"}}', encoding='utf-8')
+    result = ler_pausas(str(p), AGORA)
+    assert 'PROMOBIT' in result
+    assert result['PROMOBIT'] > AGORA
+
+
+def test_gravar_pausas_atomico(tmp_path):
+    from datetime import UTC, timedelta
+    p = tmp_path / 'estado' / 'pausas.json'
+    futuro = AGORA + timedelta(hours=12)
+    gravar_pausas(str(p), {'PROMOBIT': futuro})
+    assert p.exists()
+    result = ler_pausas(str(p), AGORA)
+    assert 'PROMOBIT' in result and result['PROMOBIT'] > AGORA
