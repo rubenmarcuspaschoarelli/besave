@@ -83,7 +83,7 @@ Espera — precisa refinar: o spec diz "Atingido o máximo, o Promobit sai do ro
 
 ---
 
-### T4 — CLI: integrar pausas.json [ ]
+### T4 — CLI: integrar pausas.json [x]
 
 **Files**: `cli.py`
 

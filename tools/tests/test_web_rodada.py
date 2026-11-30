@@ -641,3 +641,71 @@ def test_pelando_pechinchou_sem_teto_promobit():
     c['sites']['PELANDO']['menus'] = [PEL]
     res, _, _, banco, _ = _rodar_bsv70(rotas, c)
     assert len(banco.gravadas) == 8  # sem cap
+
+
+# -- BSV-70 CLI: pausas.json -----------------------------------------------------------------------
+
+def _cli_bsv70(tmp_path, argv, rotas, banco=None, avisos=None, agora_fn=None):
+    """CLI helper com config que tem PROMOBIT habilitado e parâmetros BSV-70."""
+    banco = banco or BancoFalso()
+    avisos = avisos or Avisos()
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    sites_cfg = {
+        'PROMOBIT': {'habilitado': True, 'menus': [PRO], 'teto': None,
+                     'intervalo_redirect_s': 0, 'redirect_max': 10000},
+        'PELANDO': {'habilitado': False, 'menus': [PEL], 'teto': None},
+        'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None},
+    }
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'pausa_bloqueio_horas': 12, 'sites': sites_cfg}),
+        encoding='utf-8')
+    abrir = AbrirFalso(rotas)
+    agora = agora_fn or (lambda: AGORA)
+    codigo = cli.main(argv, base=str(tmp_path), configurar=False, avisador=avisos, agora=agora,
+                      fazer_http=lambda ua, p: Http(ua, p, abrir=abrir, dormir=lambda s: None),
+                      fazer_banco=lambda c: banco)
+    return codigo, abrir
+
+
+def test_cli_grava_pausas_apos_bloqueio(tmp_path):
+    """AC-9: 429 → pausas.json criado com PROMOBIT e tempo de expiração."""
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    rotas[RED.format(300)] = Resposta(429)
+    codigo, _ = _cli_bsv70(tmp_path, [], rotas)
+    assert codigo == 0
+    p = tmp_path / 'estado' / 'pausas.json'
+    assert p.exists()
+    pausas = ler_pausas(str(p), AGORA)
+    assert 'PROMOBIT' in pausas
+    assert pausas['PROMOBIT'] > AGORA
+
+
+def test_cli_simular_nao_grava_pausas(tmp_path):
+    """AC-10: --simular + 429 → pausas.json intacto (não criado)."""
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    rotas[RED.format(300)] = Resposta(429)
+    codigo, _ = _cli_bsv70(tmp_path, ['--simular'], rotas)
+    assert codigo == 0
+    assert not (tmp_path / 'estado' / 'pausas.json').exists()
+
+
+def test_cli_pausa_vencida_sai_do_arquivo(tmp_path):
+    """Pausa vencida lida do arquivo não é regravada."""
+    # pré-escreve uma pausa expirada
+    estado = tmp_path / 'estado'
+    estado.mkdir(exist_ok=True)
+    passado = (AGORA - timedelta(hours=1)).isoformat().replace('+00:00', 'Z')
+    (estado / 'pausas.json').write_text(f'{{"PROMOBIT": "{passado}"}}', encoding='utf-8')
+
+    # rodada normal (sem bloqueio): pausa expirada deve sair do arquivo
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(300)]))}
+    rotas[RED.format(300)] = Resposta(200, redirect_promobit(
+        'https://www.amazon.com.br/dp/B0PROM0300?tag=p-20'))
+    codigo, _ = _cli_bsv70(tmp_path, [], rotas)
+    assert codigo == 0
+    p = estado / 'pausas.json'
+    # arquivo deve existir (regravado sem a pausa expirada) ou pode não existir (vazio → apagado)
+    if p.exists():
+        pausas_relidas = ler_pausas(str(p), AGORA)
+        assert 'PROMOBIT' not in pausas_relidas
