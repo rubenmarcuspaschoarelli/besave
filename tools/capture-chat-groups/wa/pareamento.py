@@ -229,9 +229,18 @@ class TelaWhatsApp:
             self._texto(self.page, TEXTOS_LINK_NUMERO)
         if link is None:
             raise RuntimeError("tela do QR sem o link de entrar com numero")
-        link.click()
-        self.passo = "campo do numero"
-        self.esperar(ESPERA_ACAO_S, aceitar=(NUMERO,))
+        # O link pode ser ignorado logo apos o QR ser desenhado (medido em 29/11): ate 3 cliques de 10 s.
+        for tentativa in range(1, 4):
+            link.click()
+            self.passo = "campo do numero"
+            try:
+                self.esperar(10, aceitar=(NUMERO,))
+                return
+            except TimeoutError:
+                if self.estado() != QR or tentativa == 3:
+                    raise
+                self.passo = "link do numero"
+                print(f"[sessao] o link do numero nao respondeu em 10 s; clico de novo ({tentativa + 1}/3).")
 
     def informar_numero(self, digitos: str) -> str:
         """Limpa o campo (vem com '+55 '), digita + e os digitos com DDI e devolve o `value` final."""
@@ -387,8 +396,9 @@ class Vinculo:
             if self._bloqueado(agora):             # o modal cobre a tela e a espera pelo codigo estoura
                 return
             passo = getattr(self.tela, "passo", None) or "?"
-            print(f"[sessao] falha ao pedir o codigo para {mascara} ({passo}: {type(e).__name__}); "
-                  "tento de novo em 60 s.")
+            tela_atual = self.tela.estado() or "desconhecida"
+            print(f"[sessao] falha ao pedir o codigo para {mascara} ({passo}: {type(e).__name__}; "
+                  f"tela: {tela_atual}); tento de novo em 60 s.")
             self.espera_ate = agora + NOVA_TENTATIVA
             return
         if self._bloqueado(agora):                 # depois do pedido

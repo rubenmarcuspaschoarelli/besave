@@ -176,6 +176,14 @@ def test_vinculo_com_o_modal_na_pagina_nao_pede_de_novo(abrir, tmp_path):  # BLQ
     assert page.evaluate("window.__avancos") == 1 and page.evaluate("window.__oks") == 1
 
 
+def test_segundo_clique_no_link_leva_ao_numero(abrir, capsys):  # CRE-01 (Chromium)
+    _, tela = abrir("pt", linkIgnora=1)
+    tela.abrir_numero()
+    assert tela.estado() == p.NUMERO
+    assert capsys.readouterr().out.splitlines() == \
+        ["[sessao] o link do numero nao respondeu em 10 s; clico de novo (2/3)."]
+
+
 def test_tela_do_qr_no_meio_do_rodizio(abrir):  # RLG-01: os mesmos seletores da Saida 1
     page, _ = abrir("pt", inicio="t-logado")
     assert page.locator("#side").count() == 1

@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+
 from wa import batimento as batimento_mod
 from wa import pareamento as p
 
@@ -618,23 +619,147 @@ def _vinculo_sobre(pag, tmp_path):
     return enviados
 
 
-def _linha_falha(passo):
-    return f"[sessao] falha ao pedir o codigo para ***0000 ({passo}: TimeoutError); tento de novo em 60 s."
+def _linha_falha(passo, tela="qr"):
+    return (f"[sessao] falha ao pedir o codigo para ***0000 ({passo}: TimeoutError; tela: {tela}); "
+            "tento de novo em 60 s.")
 
 
-@pytest.mark.parametrize("passo, inicio", [
-    ("tela do QR", "vazia"), ("link do numero", "qr"), ("campo do numero", "qr"), ("avancar", "qr"),
-    ("tela do codigo", "qr"), ("campo do numero", "numero"),
+@pytest.mark.parametrize("passo, inicio, tela_falha", [
+    ("tela do QR", "vazia", "desconhecida"),
+    ("link do numero", "qr", "qr"),
+    ("campo do numero", "qr", "numero"),
+    ("avancar", "qr", "numero"),
+    ("tela do codigo", "qr", "numero"),
+    ("campo do numero", "numero", "numero"),
 ])
-def test_timeout_em_cada_passo_sai_no_log_com_o_passo(tmp_path, capsys, passo, inicio):  # PAS-01
+def test_timeout_em_cada_passo_sai_no_log_com_o_passo(tmp_path, capsys, passo, inicio, tela_falha):  # PAS-01
     assert _vinculo_sobre(PaginaPasso(passo, inicio), tmp_path) == [MSG_VINCULADO]
-    assert capsys.readouterr().out.splitlines() == [_linha_falha(passo), "[sessao] vinculado"]
+    assert capsys.readouterr().out.splitlines() == [_linha_falha(passo, tela_falha), "[sessao] vinculado"]
 
 
-def test_campo_que_nao_aparece_depois_do_link_e_campo_do_numero(tmp_path, capsys):  # PAS-01
+def test_campo_que_nao_aparece_depois_do_link_e_campo_do_numero(tmp_path, capsys):  # PAS-01, CRE-02
+    # campo_some=True: o clique no link nao transita para o numero (pag fica no QR); 3 tentativas, todas falham.
     assert _vinculo_sobre(PaginaPasso(None, campo_some=True), tmp_path) == [MSG_VINCULADO]
-    assert capsys.readouterr().out.splitlines() == [_linha_falha("campo do numero"), "[sessao] vinculado"]
+    assert capsys.readouterr().out.splitlines() == [
+        "[sessao] o link do numero nao respondeu em 10 s; clico de novo (2/3).",
+        "[sessao] o link do numero nao respondeu em 10 s; clico de novo (3/3).",
+        _linha_falha("campo do numero"),   # tela: qr (pag ficou no qr)
+        "[sessao] vinculado",
+    ]
 
 
 def test_pagina_falsa_sem_falha_chega_ao_codigo(tmp_path):  # PAS-01: controle da pagina falsa
     assert _vinculo_sobre(PaginaPasso(None), tmp_path) == [MSG_CODIGO_1200, MSG_VINCULADO]
+
+
+# --- BSV-69 CRE-01..05: clique repetido no link do numero quando o 1.o e ignorado pela pagina --------
+
+
+class PaginaReclique:
+    """Page minima que transita ao numero so depois de `ignorar` cliques no link.
+    Se `destino_outro` for fornecido, o 1.o clique leva a essa tela em vez de ficar no QR."""
+
+    def __init__(self, ignorar=0, destino_outro=None):
+        self.tela = "qr"
+        self.ignorar = ignorar
+        self.destino_outro = destino_outro
+        self.cliques_link = 0
+
+    def locator(self, sel):
+        return _LocReclique(self, sel)
+
+    def get_by_text(self, texto, exact=False):
+        return _LocReclique(self, ("texto", texto))
+
+
+class _LocReclique:
+    def __init__(self, pag, alvo):
+        self.pag, self.alvo = pag, alvo
+
+    @property
+    def first(self):
+        return self
+
+    def count(self):
+        if isinstance(self.alvo, tuple):
+            return 0
+        return 1 if self.alvo in SELS_PASSO[self.pag.tela] else 0
+
+    def click(self):
+        if self.alvo == p.SEL_LINK_NUMERO:
+            self.pag.cliques_link += 1
+            if self.pag.destino_outro is not None:
+                self.pag.tela = self.pag.destino_outro
+            elif self.pag.cliques_link > self.pag.ignorar:
+                self.pag.tela = "numero"
+
+    def get_attribute(self, nome):
+        return "T,E,S,T,E,1,2,3"
+
+
+def _tela_sobre(pag):
+    """TelaWhatsApp real sobre `pag`, com relogio de ticks inteiros para esperar()."""
+    t = [0.0]
+    return p.TelaWhatsApp(pag, dormir=lambda s: t.__setitem__(0, t[0] + s), relogio=lambda: t[0])
+
+
+def test_segundo_clique_leva_ao_numero_sem_linha_de_falha(capsys):  # CRE-01
+    pag = PaginaReclique(ignorar=1)
+    tela = _tela_sobre(pag)
+    tela.abrir_numero()
+    assert pag.tela == "numero"
+    assert pag.cliques_link == 2
+    assert capsys.readouterr().out.splitlines() == \
+        ["[sessao] o link do numero nao respondeu em 10 s; clico de novo (2/3)."]
+
+
+def test_tres_cliques_ignorados_passo_campo_do_numero(capsys):  # CRE-02
+    pag = PaginaReclique(ignorar=10)
+    tela = _tela_sobre(pag)
+    with pytest.raises(TimeoutError):
+        tela.abrir_numero()
+    assert pag.cliques_link == 3
+    assert tela.passo == "campo do numero"
+    assert capsys.readouterr().out.splitlines() == [
+        "[sessao] o link do numero nao respondeu em 10 s; clico de novo (2/3).",
+        "[sessao] o link do numero nao respondeu em 10 s; clico de novo (3/3).",
+    ]
+
+
+def test_tres_cliques_ignorados_linha_de_falha_tem_tela_qr(tmp_path, capsys):  # CRE-02, CRE-05
+    pag = PaginaReclique(ignorar=10)
+    t_tela = [0.0]
+    tela = p.TelaWhatsApp(pag, dormir=lambda s: t_tela.__setitem__(0, t_tela[0] + s), relogio=lambda: t_tela[0])
+    relogio, enviados = Relogio(), []
+
+    def dormir(s):
+        relogio.dormir(s)
+        if relogio() >= T0 + timedelta(seconds=61):
+            pag.tela = "logado"
+
+    p.Vinculo(tela, NUMERO, 10, p.Teto(tmp_path / "p.json"), enviados.append, lambda: None,
+              relogio=relogio, dormir=dormir).aguardar()
+
+    linhas = capsys.readouterr().out.splitlines()
+    assert "[sessao] o link do numero nao respondeu em 10 s; clico de novo (2/3)." in linhas
+    assert "[sessao] o link do numero nao respondeu em 10 s; clico de novo (3/3)." in linhas
+    assert _linha_falha("campo do numero", "qr") in linhas
+    assert enviados == [p.MSG_VINCULADO]        # nenhum codigo: todos os pedidos falharam
+
+
+def test_clique_que_leva_a_outra_tela_nao_clica_de_novo(capsys):  # CRE-03
+    # Pagina saiu do QR para "logado" (ou codigo/modal): sem 2.o clique.
+    pag = PaginaReclique(destino_outro="logado")
+    tela = _tela_sobre(pag)
+    with pytest.raises(TimeoutError):
+        tela.abrir_numero()
+    assert pag.cliques_link == 1
+    assert "(2/3)" not in capsys.readouterr().out
+
+
+def test_primeiro_clique_funciona_sem_linha_de_retry(capsys):  # CRE-04
+    pag = PaginaReclique(ignorar=0)
+    tela = _tela_sobre(pag)
+    tela.abrir_numero()
+    assert pag.cliques_link == 1
+    assert capsys.readouterr().out == ""
