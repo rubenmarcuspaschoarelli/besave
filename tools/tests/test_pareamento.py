@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
 from wa import batimento as batimento_mod
 from wa import pareamento as p
 
