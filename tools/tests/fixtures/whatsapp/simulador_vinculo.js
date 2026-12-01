@@ -12,6 +12,7 @@
     const raiz = document.getElementById('raiz');
     window.__avancos = 0;
     window.__valorAvancado = null;
+    let linkCliques = 0;
     const trocar = (id) => {
       raiz.innerHTML = document.getElementById(id).innerHTML;
       const celulas = raiz.querySelector('[data-testid="link-with-phone-number-code-cells"]');
@@ -34,6 +35,8 @@
     };
     document.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-testid="link_device_qr_phone_number_link"]')) {
+        linkCliques += 1;
+        if (opc.linkIgnora && linkCliques <= opc.linkIgnora) return;
         trocar('t-numero');
         return;
       }
