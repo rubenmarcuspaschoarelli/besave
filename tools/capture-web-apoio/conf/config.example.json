@@ -19,6 +19,7 @@
   "por_menu": 5,
   "teto_rodada": 30,
   "idade_max_horas": 24,
+  "pausa_bloqueio_horas": 12,
   "sites": {
     "PELANDO": {
       "habilitado": true,
@@ -30,6 +31,9 @@
     },
     "PROMOBIT": {
       "habilitado": true,
+      "teto": 4,
+      "intervalo_redirect_s": 60,
+      "redirect_max": 6,
       "menus": [
         "https://www.promobit.com.br/",
         "https://www.promobit.com.br/promocoes/recentes/",

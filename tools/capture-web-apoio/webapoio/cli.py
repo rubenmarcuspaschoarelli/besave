@@ -10,7 +10,14 @@ from datetime import UTC, datetime
 from .alerta import Avisador
 from .banco import Banco
 from .config import carregar
-from .estado import Trava, TravaOcupada, gravar_vistas, ler_vistas
+from .estado import (
+    Trava,
+    TravaOcupada,
+    gravar_pausas,
+    gravar_vistas,
+    ler_pausas,
+    ler_vistas,
+)
 from .http import Http
 from .rodada import Rodada, linhas_resumo, mensagem
 
@@ -65,7 +72,10 @@ def _rodar(args, base, fazer_http, fazer_banco, avisador, agora):
     cfg = carregar(os.path.join(base, 'conf', 'config.json'))
     avisador = avisador or Avisador(cfg)
     caminho_vistas = os.path.join(base, 'estado', 'vistas.json')
-    vistas = ler_vistas(caminho_vistas, agora())
+    caminho_pausas = os.path.join(base, 'estado', 'pausas.json')
+    agora_atual = agora()
+    vistas = ler_vistas(caminho_vistas, agora_atual)
+    pausas = ler_pausas(caminho_pausas, agora_atual)
     log.info('rodada %s; %d vista(s) no estado local', 'SIMULADA' if args.simular else 'normal',
              len(vistas))
 
@@ -78,7 +88,7 @@ def _rodar(args, base, fazer_http, fazer_banco, avisador, agora):
         banco = None
     http = (fazer_http or Http)(cfg['user_agent'], cfg['pausa_s'])
     try:
-        rodada = Rodada(cfg, http, banco, agora, vistas, simular=args.simular)
+        rodada = Rodada(cfg, http, banco, agora, vistas, simular=args.simular, pausas=pausas)
         resultado = rodada.executar()
     finally:
         if banco is not None:
@@ -94,6 +104,14 @@ def _rodar(args, base, fazer_http, fazer_banco, avisador, agora):
             gravar_vistas(caminho_vistas, vistas)
         except OSError as e:
             log.error('nao gravou o estado local (%s)', type(e).__name__)
+        if resultado.pausas_novas:
+            pausas.update(resultado.pausas_novas)
+        # remove pausas vencidas
+        pausas = {s: dt for s, dt in pausas.items() if dt > agora()}
+        try:
+            gravar_pausas(caminho_pausas, pausas)
+        except OSError as e:
+            log.error('nao gravou pausas (%s)', type(e).__name__)
     texto = mensagem(resultado)
     if texto:
         if args.simular:

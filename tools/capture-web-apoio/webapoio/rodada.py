@@ -1,4 +1,4 @@
-"""Uma rodada: lê os menus, filtra, grava na fila com cotas e rodízio (BSV-66, Saídas 3, 5, 6 e 7).
+"""Uma rodada: lê os menus, filtra, grava na fila com cotas e rodízio (BSV-66/BSV-70).
 
 Rodízio: um turno por site (Pelando → Promobit → Pechinchou) grava no máximo uma oferta; dentro do site,
 começa no menu seguinte ao da última gravação; menu esgotado passa ao próximo no mesmo turno. A lista de
@@ -8,7 +8,7 @@ um menu só é baixada quando o turno chega nele: atingido o teto, nenhuma requi
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import timedelta, timezone
 from urllib.parse import urlsplit
 
 from . import cupons as cup
@@ -19,6 +19,8 @@ from .oferta import NOMES, PECHINCHOU, PELANDO, PROMOBIT
 from .url import chave_loja, eh_encurtador, host, limpar, resolver_encurtador
 
 log = logging.getLogger('captura_web')
+
+_BRASILIA = timezone(timedelta(hours=-3))
 
 ORDEM_SITES = (PELANDO, PROMOBIT, PECHINCHOU)
 TIPO_ORIGEM = 'CAPTURA WEB'
@@ -67,6 +69,8 @@ class _Site:
     menus: list
     ponteiro: int = 0
     parado: bool = False
+    gravadas: int = 0
+    teto: int | None = None
 
 
 @dataclass
@@ -77,6 +81,7 @@ class Resultado:
     banco_fora: bool = False
     resumo: dict = field(default_factory=dict)       # {(site, rotulo): ResumoMenu}
     linhas: list = field(default_factory=list)       # linhas gravadas (ou que seriam, no simular)
+    pausas_novas: dict = field(default_factory=dict) # {chave_site: datetime UTC} (BSV-70)
 
 
 def mensagem(resultado):
@@ -93,15 +98,18 @@ def mensagem(resultado):
 
 
 class Rodada:
-    def __init__(self, cfg, http, banco, agora, vistas, simular=False):
+    def __init__(self, cfg, http, banco, agora, vistas, simular=False, pausas=None):
         self.cfg = cfg
         self.http = http
         self.banco = banco
         self.agora = agora
         self.vistas = vistas          # {site:id -> ISO}: lido no início, atualizado no fim pelo chamador
         self.simular = simular
+        self.pausas = pausas or {}    # {chave_site: datetime UTC} vigentes (BSV-70)
         self.novas_vistas = {}
         self.chaves_rodada = set()
+        self._redirect_count = 0
+        self._ultimo_redirect_inicio = None
         self.r = Resultado()
         self.sites = []
         for chave in ORDEM_SITES:
@@ -112,7 +120,8 @@ class Rodada:
             for m in menus:
                 self.r.resumo[(NOMES[chave], m.rotulo)] = m.resumo
             if menus:
-                self.sites.append(_Site(chave, menus))
+                teto = s.get('teto')
+                self.sites.append(_Site(chave, menus, teto=teto))
 
     # -- laço ---------------------------------------------------------------------------------------
     def executar(self):
@@ -132,6 +141,19 @@ class Rodada:
             self.r.banco_fora = True
         return self.r
 
+    def _redirect_max_atingido(self, site):
+        """True se o Promobit atingiu redirect_max; marca site parado e contabiliza nao_avaliadas."""
+        if site.chave != PROMOBIT:
+            return False
+        s_cfg = self.cfg['sites'].get(PROMOBIT) or {}
+        redirect_max = s_cfg.get('redirect_max', 6)
+        if self._redirect_count >= redirect_max:
+            site.parado = True
+            for m in site.menus:
+                m.resumo.nao_avaliadas = m.resumo.lidas - m.resumo.avaliadas
+            return True
+        return False
+
     def _problema(self, site, texto):
         item = (NOMES[site.chave], texto)
         if item not in self.r.problemas:
@@ -139,6 +161,12 @@ class Rodada:
 
     def _turno(self, site):
         if site.parado:
+            return False
+        pausa_ate = self.pausas.get(site.chave)
+        if pausa_ate is not None and pausa_ate > self.agora():
+            hora_bra = pausa_ate.astimezone(_BRASILIA).strftime('%d/%m %H:%M')
+            log.info('%s em pausa ate %s (Brasilia) por bloqueio; site pulado.', NOMES[site.chave], hora_bra)
+            site.parado = True
             return False
         n = len(site.menus)
         for k in range(n):
@@ -151,9 +179,14 @@ class Rodada:
                     self._baixar(site, menu)
                 while not menu.fim and menu.pos < len(menu.ofertas):
                     oferta = menu.ofertas[menu.pos]
+                    if self._redirect_max_atingido(site):
+                        return False
                     menu.pos += 1
                     if self._processar(site, menu, oferta):
+                        site.gravadas += 1
                         site.ponteiro = (i + 1) % n
+                        if site.teto is not None and site.gravadas >= site.teto:
+                            site.parado = True
                         return True
                 menu.fim = True
             except Bloqueado as e:
@@ -163,6 +196,9 @@ class Rodada:
                 site.parado = True
                 for m in site.menus:
                     m.resumo.nao_avaliadas = m.resumo.lidas - m.resumo.avaliadas
+                if not self.simular:
+                    horas = self.cfg.get('pausa_bloqueio_horas', 12)
+                    self.r.pausas_novas[site.chave] = self.agora() + timedelta(hours=horas)
                 return False
         return False
 
@@ -222,6 +258,17 @@ class Rodada:
                 return 'loja_fora', None
             if oferta.chave_local in self.vistas:
                 return 'vista_local', None
+            s_cfg = self.cfg['sites'].get(PROMOBIT) or {}
+            redirect_max = s_cfg.get('redirect_max', 6)
+            intervalo = s_cfg.get('intervalo_redirect_s', 60)
+            if self._ultimo_redirect_inicio is not None and intervalo > 0:
+                elapsed = (self.agora() - self._ultimo_redirect_inicio).total_seconds()
+                falta = intervalo - elapsed
+                if falta > 0:
+                    self.http.dormir(falta)
+            self._ultimo_redirect_inicio = self.agora()
+            self._redirect_count += 1
+            log.info('[promobit] redirect %s (%d/%d)', oferta.id_origem, self._redirect_count, redirect_max)
             try:
                 url = url_redirect_promobit(self.http.get(REDIRECT_PROMOBIT.format(id=oferta.id_origem)))
             except SemResposta:

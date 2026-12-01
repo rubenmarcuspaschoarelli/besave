@@ -8,7 +8,7 @@ Serve de complemento e de reserva quando o WhatsApp cai.
 
 - Sem navegador: as ofertas vêm do JSON dentro do HTML da lista (`urllib`). Uma requisição por menu; no
   Promobit, mais uma por oferta escolhida (`/Redirect/to/{id}/`). Nada de `/api/*`.
-- Pausa aleatória de 3–6 s entre todas as requisições; 403/429 para o site na rodada.
+- Pausa aleatória de 3–6 s entre todas as requisições; 403/429 para o site na rodada e grava pausa em `estado/pausas.json` (ver §Pausa automática após bloqueio).
 - Grava só a URL **limpa** da loja (`/dp/{ASIN}`, ML sem query, `/product/{shop}/{item}`): marca de afiliado
   de terceiro (`tag=`, `matt_`, `utm_`...) nunca vai para o banco nem para o log.
 - Cotas: até 5 por menu e 30 por rodada, em rodízio entre os sites (cerca de 10 cada).
@@ -64,8 +64,9 @@ Uma vez, como ADMIN: `sql\bsv-66-usuario.sql` (pede a senha na variável `&senha
 
 No `--simular` as consultas de "já vista" no banco rodam (só leitura); sem banco, elas são puladas com WARN.
 
-**Atenção:** o `--simular` também chama o `/Redirect/to/{id}/` do Promobit, que conta no limite do site
-(429 depois de ~30 redirects em ~10 min no teste de 30/11). Não rode `--simular` e uma rodada real em seguida.
+**Atenção:** o `--simular` também chama o `/Redirect/to/{id}/` do Promobit (a cada 60 s, até `redirect_max`),
+que conta no limite de IP do site — se rodar `--simular` e uma rodada real logo depois, o Promobit pode
+bloquear. Não rode os dois em sequência sem esperar o intervalo de pausa (`pausa_bloqueio_horas`, padrão 12 h).
 Uma rodada por vez: a segunda instância sai com código 2. Saída 1 = banco fora do ar.
 
 ### Agendamento
@@ -80,6 +81,23 @@ powershell -ExecutionPolicy Bypass -File .\agendar.ps1 --remover
 Tarefa `besave-captura-web`: usuário atual, só quando logado, sem "executar assim que possível" (PC desligado
 no horário = rodada perdida), sem repetição, limite de 30 min. Usa `.venv\Scripts\python.exe` (ou `-Python`).
 
+## Pausa automática após bloqueio (BSV-70)
+
+Em 30/11/2026 o Promobit bloqueou o IP residencial após ~30 redirects em ~10 min. Para evitar repetição,
+o programa agora:
+
+- Chama `/Redirect/to/{id}/` **no máximo `redirect_max` vezes por rodada** (padrão 6), com intervalo mínimo
+  de `intervalo_redirect_s` entre as chamadas (padrão 60 s).
+- Ao receber **403 ou 429** de qualquer requisição a um site, grava `estado/pausas.json` com o horário de
+  fim da pausa (`pausa_bloqueio_horas`, padrão 12 h). As rodadas seguintes pulam o site até lá e mostram
+  no log: `Promobit em pausa ate DD/MM HH:MM (Brasilia) por bloqueio; site pulado.`
+
+**Para reativar antes do fim da pausa:** edite `estado/pausas.json` e apague a linha do site (ou o arquivo
+todo). A próxima rodada volta a tentar.
+
+**Teto por site (`sites.PROMOBIT.teto`):** limita quantas ofertas o Promobit pode gravar por rodada
+(padrão 4). Independente do `redirect_max`: o teto conta gravações, o max conta chamadas ao redirect.
+
 ## Como ler o log
 
 `log\captura_web.log` (rotação diária, 14 dias). No fim de cada rodada, uma linha por site e menu:
@@ -89,7 +107,15 @@ no horário = rodada perdida), sem repetição, limite de 30 min. Usa `.venv\Scr
 [resumo] Promobit /promocoes/recentes/: lidas=12 validas=1 gravadas=0 nao_avaliadas=11 descartes: loja_fora=1 ids=[]
 ```
 
-`nao_avaliadas` só aparece quando o site parou (403/429): ofertas lidas que ficaram sem avaliação nessa rodada.
+`nao_avaliadas` só aparece quando o site parou (403/429 ou `redirect_max` atingido): ofertas lidas que ficaram sem avaliação nessa rodada.
+
+Linha de redirect do Promobit (uma por chamada):
+
+```
+[promobit] redirect 3255118 (1/6)
+```
+
+O segundo número é `redirect_max` configurado. Quando chega a `(6/6)`, o Promobit sai do rodízio nessa rodada e as ofertas restantes entram em `nao_avaliadas`.
 
 | descarte | significado |
 |---|---|
@@ -107,7 +133,7 @@ no horário = rodada perdida), sem repetição, limite de 30 min. Usa `.venv\Scr
 | aviso | o que fazer |
 |---|---|
 | `<site> estrutura mudou em <menu>` | O site mudou o HTML. Baixe a página de novo, refaça o recorte em `tools/tests/fixtures/web/` (veja o README de lá) e atualize o extrator em `webapoio/extrair.py`. Até lá o site só gera esse aviso. |
-| `<site> bloqueado (HTTP 403/429)` | O site recusou o IP. Normalmente passa sozinho; se repetir, desligue o site (`sites.<SITE>.habilitado: false`) ou aumente `pausa_s`. |
+| `<site> bloqueado (HTTP 403/429)` | O site recusou o IP. O programa pausa automaticamente por `pausa_bloqueio_horas` (padrão 12 h). Para reativar antes: edite ou apague `estado/pausas.json`. Se bloquear com frequência, aumente `intervalo_redirect_s` ou reduza `redirect_max` no config (Promobit), ou desligue o site (`sites.<SITE>.habilitado: false`). |
 | `<site> sem resposta` | Timeout ou erro 5xx duas vezes. Se repetir, confira a internet do PC e o site no navegador. |
 | `banco fora do ar; gravadas N oferta(s) antes da falha` | Confira wallet, senha e rede. As já gravadas ficam; a próxima rodada tenta de novo. |
 
