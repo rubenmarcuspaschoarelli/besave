@@ -1,4 +1,4 @@
-"""Estado local (`estado/vistas.json`) e trava de rodada única (BSV-66, Saídas 5 e 7)."""
+"""Estado local (`estado/vistas.json`, `estado/pausas.json`) e trava de rodada única (BSV-66/BSV-70)."""
 
 import json
 import logging
@@ -40,6 +40,40 @@ def gravar_vistas(caminho, vistas):
     tmp = caminho + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(vistas, f, ensure_ascii=False, indent=0, sort_keys=True)
+    os.replace(tmp, caminho)
+
+
+def ler_pausas(caminho, agora):
+    """{SITE: datetime UTC vigente}; ausente -> {}; ilegível -> {} com WARN."""
+    try:
+        with open(caminho, encoding='utf-8') as f:
+            dado = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        log.warning('pausas ilegivel (%s); sem pausa', type(e).__name__)
+        return {}
+    if not isinstance(dado, dict):
+        log.warning('pausas fora do formato; sem pausa')
+        return {}
+    pausas = {}
+    for site, quando in dado.items():
+        try:
+            dt = datetime.fromisoformat(str(quando))
+        except ValueError:
+            continue
+        if dt.tzinfo is not None and dt > agora:
+            pausas[str(site)] = dt
+    return pausas
+
+
+def gravar_pausas(caminho, pausas):
+    """Grava {SITE: ISO_UTC}; gravação atômica."""
+    os.makedirs(os.path.dirname(caminho) or '.', exist_ok=True)
+    dado = {site: dt.isoformat().replace('+00:00', 'Z') for site, dt in pausas.items()}
+    tmp = caminho + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(dado, f, ensure_ascii=False, indent=0, sort_keys=True)
     os.replace(tmp, caminho)
 
 

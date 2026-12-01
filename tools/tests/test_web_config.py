@@ -23,18 +23,20 @@ def test_padroes_da_spec(tmp_path):
     cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
     assert (cfg['pausa_s'], cfg['por_menu'], cfg['teto_rodada'], cfg['idade_max_horas']) == ((3, 6), 5, 30, 24)
     assert cfg['sites'] == {
-        'PELANDO': {'habilitado': True, 'menus': ['https://www.pelando.com.br/recentes',
-                                                  'https://www.pelando.com.br/mais-baratos',
-                                                  'https://www.pelando.com.br/mais-quentes']},
-        'PROMOBIT': {'habilitado': True, 'menus': ['https://www.promobit.com.br/',
-                                                   'https://www.promobit.com.br/promocoes/recentes/',
-                                                   'https://www.promobit.com.br/promocoes/em-alta/',
-                                                   'https://www.promobit.com.br/promocoes/menor-preco/']},
-        'PECHINCHOU': {'habilitado': True, 'menus': ['https://pechinchou.com.br/recentes',
-                                                     'https://pechinchou.com.br/destaques',
-                                                     'https://pechinchou.com.br/menor-preco',
-                                                     'https://pechinchou.com.br/mais-pontuados',
-                                                     'https://pechinchou.com.br/pechinchas']},
+        'PELANDO': {'habilitado': True, 'teto': None, 'menus': ['https://www.pelando.com.br/recentes',
+                                                                 'https://www.pelando.com.br/mais-baratos',
+                                                                 'https://www.pelando.com.br/mais-quentes']},
+        'PROMOBIT': {'habilitado': True, 'teto': 4, 'intervalo_redirect_s': 60, 'redirect_max': 6,
+                     'menus': ['https://www.promobit.com.br/',
+                               'https://www.promobit.com.br/promocoes/recentes/',
+                               'https://www.promobit.com.br/promocoes/em-alta/',
+                               'https://www.promobit.com.br/promocoes/menor-preco/']},
+        'PECHINCHOU': {'habilitado': True, 'teto': None,
+                       'menus': ['https://pechinchou.com.br/recentes',
+                                 'https://pechinchou.com.br/destaques',
+                                 'https://pechinchou.com.br/menor-preco',
+                                 'https://pechinchou.com.br/mais-pontuados',
+                                 'https://pechinchou.com.br/pechinchas']},
     }
     assert 'Chrome' in cfg['user_agent'] and 'Windows' in cfg['user_agent']
 
@@ -83,7 +85,13 @@ def test_config_example_sem_warn_e_sem_segredo(caplog):
         cfg = carregar(str(caminho), {})
     assert caplog.records == []
     assert cfg['db']['senha'] == '' and cfg['alerta']['telegram_token'] == ''
-    assert cfg['sites'] == PADROES['sites']
+    # todos os sites e campos devem coincidir com o padrão (incluindo PROMOBIT habilitado)
+    assert set(cfg['sites'].keys()) == set(PADROES['sites'].keys())
+    for site in ('PELANDO', 'PECHINCHOU'):
+        assert cfg['sites'][site] == PADROES['sites'][site]
+    pro = cfg['sites']['PROMOBIT']
+    assert pro['habilitado'] is True
+    assert pro['teto'] == 4 and pro['intervalo_redirect_s'] == 60 and pro['redirect_max'] == 6
     assert set(json.loads(caminho.read_text(encoding='utf-8'))) - {'_obs'} == set(PADROES)
 
 
@@ -150,3 +158,53 @@ def test_agendar_registra_com_os_objetos_montados():
     assert "if ($a -eq '--remover') { $Remover = $true }" in texto
     assert "Unregister-ScheduledTask -TaskName $Nome -Confirm:$false" in texto
     assert 'RepetitionInterval' not in texto and '-StartWhenAvailable `' not in texto
+
+
+# -- BSV-70: novos campos de config -----------------------------------------------------------------------
+
+def test_padroes_bsv70(tmp_path):
+    """Sem arquivo: pausa_bloqueio_horas=12, PROMOBIT teto=4/60/6, outros sem teto."""
+    cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
+    assert cfg['pausa_bloqueio_horas'] == 12
+    pro = cfg['sites']['PROMOBIT']
+    assert pro['teto'] == 4 and pro['intervalo_redirect_s'] == 60 and pro['redirect_max'] == 6
+    assert cfg['sites']['PELANDO']['teto'] is None
+    assert cfg['sites']['PECHINCHOU']['teto'] is None
+
+
+@pytest.mark.parametrize('campo,valor', [
+    ('teto', 0), ('teto', '4'), ('teto', True), ('teto', -1),
+    ('intervalo_redirect_s', 0), ('intervalo_redirect_s', 'x'),
+    ('redirect_max', 0), ('redirect_max', False),
+])
+def test_campo_promobit_invalido_vira_padrao_com_warn(tmp_path, caplog, campo, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'sites': {'PROMOBIT': {campo: valor}}})
+    padrao = PADROES['sites']['PROMOBIT'][campo]
+    assert cfg['sites']['PROMOBIT'][campo] == padrao
+    assert any(campo in r.getMessage() for r in caplog.records)
+
+
+def test_teto_none_explicito_e_valido(tmp_path):
+    cfg = _cfg(tmp_path, {'sites': {'PELANDO': {'teto': None}}})
+    assert cfg['sites']['PELANDO']['teto'] is None
+
+
+def test_teto_positivo_aceito(tmp_path):
+    cfg = _cfg(tmp_path, {'sites': {'PROMOBIT': {'teto': 2}}})
+    assert cfg['sites']['PROMOBIT']['teto'] == 2
+
+
+@pytest.mark.parametrize('valor', [0, -1, 'x', True])
+def test_pausa_bloqueio_horas_invalida_vira_padrao_com_warn(tmp_path, caplog, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'pausa_bloqueio_horas': valor})
+    assert cfg['pausa_bloqueio_horas'] == 12
+    assert any('pausa_bloqueio_horas' in r.getMessage() for r in caplog.records)
+
+
+def test_intervalo_e_max_so_afetam_promobit(tmp_path):
+    """Pelando e Pechinchou não têm intervalo_redirect_s nem redirect_max."""
+    cfg = _cfg(tmp_path, {})
+    assert 'intervalo_redirect_s' not in cfg['sites']['PELANDO']
+    assert 'redirect_max' not in cfg['sites']['PECHINCHOU']
