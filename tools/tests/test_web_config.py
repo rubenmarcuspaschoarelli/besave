@@ -21,22 +21,40 @@ def _cfg(tmp_path, dado, ambiente=None):
 
 def test_padroes_da_spec(tmp_path):
     cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
-    assert (cfg['pausa_s'], cfg['por_menu'], cfg['teto_rodada'], cfg['idade_max_horas']) == ((3, 6), 5, 30, 24)
+    assert (cfg['pausa_s'], cfg['por_menu'], cfg['teto_rodada'], cfg['idade_max_horas']) == ((3, 6), 10, 70, 24)
     assert cfg['sites'] == {
-        'PELANDO': {'habilitado': True, 'teto': None, 'menus': ['https://www.pelando.com.br/recentes',
-                                                                 'https://www.pelando.com.br/mais-baratos',
-                                                                 'https://www.pelando.com.br/mais-quentes']},
+        'PELANDO': {
+            'habilitado': True, 'teto': 30, 'meta': 20, 'complemento_max': 60,
+            'sitemap': 'https://www.pelando.com.br/sitemaps/promotions_recent.xml',
+            'menus': [
+                'https://www.pelando.com.br/recentes',
+                'https://www.pelando.com.br/mais-baratos',
+                'https://www.pelando.com.br/mais-quentes',
+                'https://www.pelando.com.br/c/para-elas',
+                'https://www.pelando.com.br/c/para-minha-familia',
+                'https://www.pelando.com.br/c/para-meu-lar',
+                'https://www.pelando.com.br/c/cultura',
+                'https://www.pelando.com.br/c/tech-lover',
+                'https://www.pelando.com.br/c/esporte-e-vida',
+                'https://www.pelando.com.br/c/para-eles',
+            ],
+        },
         'PROMOBIT': {'habilitado': True, 'teto': 4, 'intervalo_redirect_s': 60, 'redirect_max': 6,
                      'menus': ['https://www.promobit.com.br/',
                                'https://www.promobit.com.br/promocoes/recentes/',
                                'https://www.promobit.com.br/promocoes/em-alta/',
                                'https://www.promobit.com.br/promocoes/menor-preco/']},
-        'PECHINCHOU': {'habilitado': True, 'teto': None,
-                       'menus': ['https://pechinchou.com.br/recentes',
-                                 'https://pechinchou.com.br/destaques',
-                                 'https://pechinchou.com.br/menor-preco',
-                                 'https://pechinchou.com.br/mais-pontuados',
-                                 'https://pechinchou.com.br/pechinchas']},
+        'PECHINCHOU': {
+            'habilitado': True, 'teto': 30, 'meta': 20, 'complemento_max': 60,
+            'sitemap': 'https://pechinchou.com.br/sitemap/last-offers.xml',
+            'menus': [
+                'https://pechinchou.com.br/recentes',
+                'https://pechinchou.com.br/destaques',
+                'https://pechinchou.com.br/menor-preco',
+                'https://pechinchou.com.br/pechinchas',
+                'https://pechinchou.com.br/lojas/amazon',
+            ],
+        },
     }
     assert 'Chrome' in cfg['user_agent'] and 'Windows' in cfg['user_agent']
 
@@ -163,13 +181,11 @@ def test_agendar_registra_com_os_objetos_montados():
 # -- BSV-70: novos campos de config -----------------------------------------------------------------------
 
 def test_padroes_bsv70(tmp_path):
-    """Sem arquivo: pausa_bloqueio_horas=12, PROMOBIT teto=4/60/6, outros sem teto."""
+    """Sem arquivo: pausa_bloqueio_horas=12, PROMOBIT teto=4/60/6."""
     cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
     assert cfg['pausa_bloqueio_horas'] == 12
     pro = cfg['sites']['PROMOBIT']
     assert pro['teto'] == 4 and pro['intervalo_redirect_s'] == 60 and pro['redirect_max'] == 6
-    assert cfg['sites']['PELANDO']['teto'] is None
-    assert cfg['sites']['PECHINCHOU']['teto'] is None
 
 
 @pytest.mark.parametrize('campo,valor', [
@@ -208,3 +224,79 @@ def test_intervalo_e_max_so_afetam_promobit(tmp_path):
     cfg = _cfg(tmp_path, {})
     assert 'intervalo_redirect_s' not in cfg['sites']['PELANDO']
     assert 'redirect_max' not in cfg['sites']['PECHINCHOU']
+
+
+# -- BSV-71: novos padrões, menus e campos por site -------------------------------------------------------
+
+def test_padroes_bsv71_cotas(tmp_path):
+    """CFG-01: por_menu=10, teto_rodada=70."""
+    cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
+    assert cfg['por_menu'] == 10
+    assert cfg['teto_rodada'] == 70
+
+
+def test_padroes_bsv71_menus_e_teto(tmp_path):
+    """CFG-02: Pelando 10 menus e teto=30; Pechinchou 5 menus (lojas/amazon) e teto=30."""
+    cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
+    pel = cfg['sites']['PELANDO']
+    assert pel['teto'] == 30
+    assert len(pel['menus']) == 10
+    assert 'https://www.pelando.com.br/c/para-elas' in pel['menus']
+    assert 'https://www.pelando.com.br/c/para-eles' in pel['menus']
+    pec = cfg['sites']['PECHINCHOU']
+    assert pec['teto'] == 30
+    assert len(pec['menus']) == 5
+    assert 'https://pechinchou.com.br/lojas/amazon' in pec['menus']
+    assert 'https://pechinchou.com.br/mais-pontuados' not in pec['menus']
+
+
+def test_padroes_bsv71_meta_complemento_sitemap(tmp_path):
+    """CFG-03: meta=20, complemento_max=60, sitemap URL para Pelando/Pechinchou; Promobit sem esses campos."""
+    cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
+    for site in ('PELANDO', 'PECHINCHOU'):
+        s = cfg['sites'][site]
+        assert s['meta'] == 20
+        assert s['complemento_max'] == 60
+        assert s['sitemap'].startswith('https://')
+    pro = cfg['sites']['PROMOBIT']
+    assert 'meta' not in pro
+    assert 'complemento_max' not in pro
+    assert 'sitemap' not in pro
+
+
+@pytest.mark.parametrize('campo,valor', [
+    ('meta', 0), ('meta', '20'), ('meta', True), ('meta', -1),
+    ('complemento_max', 0), ('complemento_max', 'x'), ('complemento_max', True),
+])
+def test_meta_complemento_invalidos_vira_padrao_com_warn(tmp_path, caplog, campo, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'sites': {'PELANDO': {campo: valor}}})
+    padrao = PADROES['sites']['PELANDO'][campo]
+    assert cfg['sites']['PELANDO'][campo] == padrao
+    assert any(campo in r.getMessage() for r in caplog.records)
+
+
+def test_meta_null_aceito(tmp_path):
+    cfg = _cfg(tmp_path, {'sites': {'PELANDO': {'meta': None}}})
+    assert cfg['sites']['PELANDO']['meta'] is None
+
+
+def test_sitemap_invalido_vira_padrao_com_warn(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'sites': {'PELANDO': {'sitemap': 'https://evil.com/sitemap.xml'}}})
+    assert cfg['sites']['PELANDO']['sitemap'] == PADROES['sites']['PELANDO']['sitemap']
+    assert any('sitemap' in r.getMessage() for r in caplog.records)
+
+
+def test_sitemap_null_aceito(tmp_path):
+    cfg = _cfg(tmp_path, {'sites': {'PECHINCHOU': {'sitemap': None}}})
+    assert cfg['sites']['PECHINCHOU']['sitemap'] is None
+
+
+def test_meta_complemento_sitemap_nao_afetam_promobit(tmp_path):
+    cfg = _cfg(tmp_path, {'sites': {'PROMOBIT': {'meta': 10, 'complemento_max': 30,
+                                                  'sitemap': 'https://www.promobit.com.br/sitemap.xml'}}})
+    pro = cfg['sites']['PROMOBIT']
+    assert 'meta' not in pro
+    assert 'complemento_max' not in pro
+    assert 'sitemap' not in pro

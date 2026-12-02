@@ -58,7 +58,7 @@
 **Tests**: `test_web_config.py` (adicionar casos para campos novos)
 **Gate**: quick
 
-**Status**: [ ] pending
+**Status**: [x] done
 
 ---
 
