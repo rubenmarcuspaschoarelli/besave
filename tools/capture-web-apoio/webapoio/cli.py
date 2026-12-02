@@ -19,7 +19,7 @@ from .estado import (
     ler_vistas,
 )
 from .http import Http
-from .rodada import Rodada, linhas_resumo, mensagem
+from .rodada import Rodada, linhas_meta, linhas_resumo, mensagem
 
 log = logging.getLogger('captura_web')
 
@@ -96,6 +96,11 @@ def _rodar(args, base, fazer_http, fazer_banco, avisador, agora):
 
     for linha in linhas_resumo(resultado):
         log.info(linha)
+    for linha, abaixo in linhas_meta(resultado, cfg):
+        if abaixo:
+            log.warning(linha)
+        else:
+            log.info(linha)
     log.info('rodada encerrada: %s %d oferta(s); %d requisicao(oes)',
              'gravaria' if args.simular else 'gravadas', resultado.gravadas, http.requisicoes)
     if not args.simular:

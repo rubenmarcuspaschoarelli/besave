@@ -132,7 +132,7 @@
 **Tests**: `test_web_meta.py` (novo arquivo)
 **Gate**: full
 
-**Status**: [ ] pending
+**Status**: [x] done
 
 ---
 

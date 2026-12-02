@@ -166,6 +166,13 @@ class Rodada:
         except BancoFora as e:
             log.error('banco fora do ar (%s); rodada interrompida', e)
             self.r.banco_fora = True
+        for site in self.sites:
+            if site.meta is not None:
+                self.r.resumo_sitemap[site.chave] = ResultadoSitemap(
+                    gravadas=site._sm_gravadas,
+                    lidas=site._sm_lidas,
+                    paginas=site._sm_paginas,
+                )
         return self.r
 
     def _redirect_max_atingido(self, site):
@@ -475,6 +482,35 @@ class Rodada:
         log.info('gravada ID_OFERTA=%s %s %s %s', id_oferta, NOMES[site.chave], loja, limpa)
         self.chaves_rodada.add(id_produto)
         return 'gravada', dict(linha, id=id_oferta)
+
+
+def linhas_meta(resultado, cfg):
+    """Linhas [meta] por site com meta configurada; retorna lista de (texto, abaixo_da_meta)."""
+    saida = []
+    for chave in ORDEM_SITES:
+        s = cfg['sites'].get(chave) or {}
+        if not s.get('habilitado'):
+            continue
+        meta = s.get('meta')
+        if meta is None:
+            continue
+        nome = NOMES[chave]
+        complemento_max = s.get('complemento_max', 60)
+        sm = resultado.resumo_sitemap.get(chave)
+        sm_gravadas = sm.gravadas if sm else 0
+        sm_paginas = sm.paginas if sm else 0
+        menus_gravadas = sum(
+            r.gravadas for (site, rot), r in resultado.resumo.items()
+            if site == nome and rot != '[sitemap]'
+        )
+        total = menus_gravadas + sm_gravadas
+        abaixo = total < meta
+        sufixo = '; abaixo da meta' if abaixo else ''
+        linha = (f'[meta] {nome}: gravadas={total} meta={meta} '
+                 f'(menus={menus_gravadas}, sitemap={sm_gravadas}; '
+                 f'paginas={sm_paginas}/{complemento_max}{sufixo})')
+        saida.append((linha, abaixo))
+    return saida
 
 
 def linhas_resumo(resultado):
