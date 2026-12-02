@@ -7,7 +7,11 @@ preenchido nos que a tabela do site descarta; `erro` (texto) = estrutura mudou. 
 import html
 import json
 import re
+import xml.etree.ElementTree as _ET
 from dataclasses import dataclass, field
+from datetime import UTC
+from datetime import datetime as _dt
+from urllib.parse import urlsplit as _urlsplit
 
 from .oferta import PECHINCHOU, PELANDO, PROMOBIT, Oferta, data_iso, reais
 
@@ -214,12 +218,8 @@ def extrair_pechinchou_pagina(pagina):
     return _montar([promo], ('id', 'slug', 'title', 'created_at', 'status', 'long_url'), _pechinchou)
 
 
+
 # -- Sitemap XML ---------------------------------------------------------------------------------------
-
-import xml.etree.ElementTree as _ET
-from datetime import datetime as _dt, timezone as _tz
-from urllib.parse import urlsplit as _urlsplit
-
 
 def _slug_de_url(url):
     """Extrai o último segmento do path como slug; None se ausente ou vazio."""
@@ -239,7 +239,7 @@ def _lastmod_dt(texto):
         try:
             d = _dt.strptime(s, fmt)
             if d.tzinfo is None:
-                d = d.replace(tzinfo=_tz.utc)
+                d = d.replace(tzinfo=UTC)
             return d
         except ValueError:
             pass

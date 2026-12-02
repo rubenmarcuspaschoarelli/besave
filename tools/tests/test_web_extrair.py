@@ -5,6 +5,8 @@ from decimal import Decimal
 import pytest
 from web_falso import (
     AGORA,
+    _astro,
+    deal_pelando,
     fixture,
     pagina_pechinchou,
     pagina_pechinchou_loja,
@@ -13,7 +15,6 @@ from web_falso import (
     pagina_pelando_deal,
     pagina_promobit,
     promo_pechinchou,
-    deal_pelando,
 )
 from webapoio.extrair import (
     EXTRATORES_PAGINA,
@@ -325,3 +326,28 @@ def test_extratores_pagina_dicionario_completo():
     assert PELANDO in EXTRATORES_PAGINA
     assert PECHINCHOU in EXTRATORES_PAGINA
     assert PROMOBIT not in EXTRATORES_PAGINA
+
+
+def test_pelando_pagina_duas_ilhas_escolhe_a_com_deal():
+    """M-EXT-2: com 2 ilhas Astro na página, extrator escolhe a que tem prop `deal`."""
+    import html as _html
+    import json as _json
+    # ilha 1: tem initialDeals (não `deal`) — deve ser ignorada
+    props_lista = {'initialDeals': _astro([deal_pelando(99)]), 'initialPageInfo': [0, {}]}
+    # ilha 2: tem deal — deve ser escolhida
+    d = deal_pelando(1, slug='fone-tudo-certo')
+    props_deal = {'deal': _astro(d), 'initialMetaInfo': [0, {}]}
+    pagina = ('<html><body>'
+              '<astro-island uid="Z1" props="'
+              + _html.escape(_json.dumps(props_lista), quote=True)
+              + '"></astro-island>'
+              '<astro-island uid="Z2" props="'
+              + _html.escape(_json.dumps(props_deal), quote=True)
+              + '"></astro-island>'
+              '</body></html>')
+    from webapoio.extrair import extrair_pelando_pagina
+    extr = extrair_pelando_pagina(pagina)
+    assert extr.erro is None
+    assert len(extr.ofertas) == 1
+    assert extr.ofertas[0].id_origem == 'p1'
+    assert extr.ofertas[0].slug == 'fone-tudo-certo'

@@ -300,3 +300,23 @@ def test_meta_complemento_sitemap_nao_afetam_promobit(tmp_path):
     assert 'meta' not in pro
     assert 'complemento_max' not in pro
     assert 'sitemap' not in pro
+
+
+def test_por_menu_1_e_valido(tmp_path):
+    """M-CFG-1: valor 1 é aceito como inteiro positivo (boundary >= 1)."""
+    cfg = _cfg(tmp_path, {'por_menu': 1, 'teto_rodada': 1})
+    assert cfg['por_menu'] == 1
+    assert cfg['teto_rodada'] == 1
+
+
+def test_meta_complemento_1_sao_validos(tmp_path):
+    """M-CFG-1: meta=1 e complemento_max=1 são valores positivos válidos."""
+    cfg = _cfg(tmp_path, {'sites': {'PELANDO': {'meta': 1, 'complemento_max': 1}}})
+    assert cfg['sites']['PELANDO']['meta'] == 1
+    assert cfg['sites']['PELANDO']['complemento_max'] == 1
+
+
+def test_pausa_s_igual_e_valido(tmp_path):
+    """M-CFG-3: pausa_s=[N, N] com valores iguais é válido (regra v[0] <= v[1])."""
+    cfg = _cfg(tmp_path, {'pausa_s': [3, 3]})
+    assert cfg['pausa_s'] == (3, 3)

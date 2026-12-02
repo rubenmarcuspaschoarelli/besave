@@ -326,3 +326,43 @@ def test_complemento_para_na_meta():
     r, _, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=2, complemento_max=10))
     assert r.gravadas == 2
     assert _oferta_url('m3') not in abrir.urls
+
+
+def test_complemento_reset_sm_falhas_apos_boa():
+    """SIT-23/M-ROD-5: 2 ruins + 1 boa + 1 ruim → _sm_falhas reseta na boa; estrutura não encerra."""
+    xml = _sm_xml('pg-ruim-a', 'pg-ruim-b', 'pg-boa', 'pg-ruim-c')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('pg-ruim-a'): _PAGINA_VAZIA,
+        _oferta_url('pg-ruim-b'): _PAGINA_VAZIA,
+        _oferta_url('pg-boa'): Resposta(200, _pagina_oferta('pg-boa', 40)),
+        _oferta_url('pg-ruim-c'): _PAGINA_VAZIA,
+    }
+    # meta=5 para não parar na boa e continuar para pg-ruim-c
+    r, _, _, _ = rodar_sm(rotas, c=cfg_sm(meta=5, complemento_max=10))
+    assert r.gravadas == 1
+    assert not any('estrutura mudou' in p for _, p in r.problemas)
+
+
+def test_complemento_entrada_velha_pulada_sem_request():
+    """SIT-05: entrada com lastmod mais velho que idade_max_horas é pulada sem fazer request."""
+    from datetime import timedelta
+    from web_falso import AGORA
+    # lastmod de 48h atrás (padrão idade_max_horas=24)
+    lastmod_velho = (AGORA - timedelta(hours=48)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    xml = (f'<?xml version="1.0"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+           f'  <url><loc>https://www.pelando.com.br/oferta/entrada-velha</loc>'
+           f'<lastmod>{lastmod_velho}</lastmod></url>\n'
+           f'  <url><loc>https://www.pelando.com.br/oferta/entrada-nova</loc>'
+           f'<lastmod>2026-11-25T23:00:00Z</lastmod></url>\n'
+           f'</urlset>')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('entrada-nova'): Resposta(200, _pagina_oferta('entrada-nova', 50)),
+    }
+    r, _, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
+    assert r.gravadas == 1
+    assert _oferta_url('entrada-velha') not in abrir.urls
+    assert _oferta_url('entrada-nova') in abrir.urls

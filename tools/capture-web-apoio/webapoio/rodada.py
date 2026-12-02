@@ -13,7 +13,12 @@ from urllib.parse import urlsplit
 
 from . import cupons as cup
 from .banco import BancoFora, ErroDado
-from .extrair import EXTRATORES, EXTRATORES_PAGINA, EXTRATORES_SITEMAP, url_redirect_promobit
+from .extrair import (
+    EXTRATORES,
+    EXTRATORES_PAGINA,
+    EXTRATORES_SITEMAP,
+    url_redirect_promobit,
+)
 from .http import Bloqueado, SemResposta
 from .oferta import NOMES, PECHINCHOU, PELANDO, PROMOBIT
 from .url import chave_loja, eh_encurtador, host, limpar, resolver_encurtador
@@ -235,9 +240,9 @@ class Rodada:
                     self.r.pausas_novas[site.chave] = self.agora() + timedelta(hours=horas)
                 return False
         # menus esgotados: tenta complemento pelo sitemap
-        if site.meta is not None and site.sitemap_cfg and not site._sm_fim and not site.parado:
-            if site.gravadas < site.meta:
-                return self._turno_sitemap(site)
+        if (site.meta is not None and site.sitemap_cfg and not site._sm_fim and not site.parado
+                and site.gravadas < site.meta):
+            return self._turno_sitemap(site)
         return False
 
     def _turno_sitemap(self, site):
@@ -284,8 +289,14 @@ class Rodada:
             if site.meta is not None and site.gravadas >= site.meta:
                 return False
 
-            slug, url_pagina, _lm = site._sm_entradas[site._sm_pos]
+            slug, url_pagina, lm = site._sm_entradas[site._sm_pos]
             site._sm_pos += 1
+
+            # Skip por idade (lastmod antes de idade_max_horas); não conta em _sm_lidas
+            if lm is not None:
+                idade_max = timedelta(hours=self.cfg.get('idade_max_horas', 24))
+                if self.agora() - lm > idade_max:
+                    continue
 
             # Skip se slug já visto nesta rodada ou no estado local
             chave_slug_sm = f'{site.chave}:slug:{slug}'
