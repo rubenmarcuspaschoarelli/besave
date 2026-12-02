@@ -1,6 +1,6 @@
 # BSV-71 Validation Report
 
-**Veredito: PASS**
+**Result:** PASS
 **Verificado por:** Verifier (sub-agente independente — autor ≠ verificador)
 **Diff range:** `8441bf5..5cac57f` (T1..T7 + correções Verifier)
 **Data:** 2026-12-02
