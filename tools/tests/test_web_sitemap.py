@@ -11,8 +11,10 @@ from web_falso import (
     Resposta,
     deal_pelando,
     iso,
+    oferta_url_pelando,
     pagina_pelando,
-    pagina_pelando_deal,
+    pagina_sitemap_pelando,
+    sm_xml,
 )
 from webapoio.config import PADROES
 from webapoio.extrair import (
@@ -26,23 +28,9 @@ from webapoio.rodada import Rodada
 PEL = 'https://www.pelando.com.br/recentes'
 SM_URL = 'https://www.pelando.com.br/sitemaps/promotions_recent.xml'
 
-
-def _sm_xml(*slugs):
-    urls = '\n'.join(
-        f'  <url><loc>https://www.pelando.com.br/d/{s}</loc>'
-        f'<lastmod>2026-11-25T20:00:00Z</lastmod></url>'
-        for s in slugs
-    )
-    return (f'<?xml version="1.0"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-            f'\n{urls}\n</urlset>')
-
-
-def _oferta_url(slug):
-    return f'https://www.pelando.com.br/d/{slug}'
-
-
-def _pagina_oferta(slug, n, **extra):
-    return pagina_pelando_deal(deal_pelando(n, slug=slug, **extra))
+_sm_xml = sm_xml
+_oferta_url = oferta_url_pelando
+_pagina_oferta = pagina_sitemap_pelando
 
 
 def cfg_sm(meta=2, complemento_max=5, por_menu=5, teto_rodada=30, teto_site=None):

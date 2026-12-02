@@ -162,3 +162,26 @@ class Avisos:
 
     def avisar(self, texto):
         self.textos.append(texto)
+
+
+# -- helpers para testes de sitemap (BSV-71) -----------------------------------------------------------
+
+def sm_xml(*slugs, base='https://www.pelando.com.br/d/'):
+    """Monta XML de sitemap mínimo com as URLs dadas."""
+    urls = '\n'.join(
+        f'  <url><loc>{base}{s}</loc>'
+        f'<lastmod>2026-11-25T20:00:00Z</lastmod></url>'
+        for s in slugs
+    )
+    return (f'<?xml version="1.0"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f'\n{urls}\n</urlset>')
+
+
+def oferta_url_pelando(slug):
+    """URL canônica de uma oferta do Pelando (/d/<slug>)."""
+    return f'https://www.pelando.com.br/d/{slug}'
+
+
+def pagina_sitemap_pelando(slug, n, **extra):
+    """Página individual do Pelando com um deal cujo slug é `slug`."""
+    return pagina_pelando_deal(deal_pelando(n, slug=slug, **extra))

@@ -84,7 +84,9 @@ def test_meta_sem_sitemap_paginas_zero():
 
 def test_meta_com_sitemap_reflete_paginas():
     """META-04: com sitemap, gravadas e paginas do sitemap refletidos na linha."""
-    from tests.test_web_sitemap import _oferta_url, _pagina_oferta, _sm_xml
+    from web_falso import oferta_url_pelando as _oferta_url
+    from web_falso import pagina_sitemap_pelando as _pagina_oferta
+    from web_falso import sm_xml as _sm_xml
     xml = _sm_xml('fone-m1')
     rotas = {
         PEL: Resposta(200, pagina_pelando([])),
