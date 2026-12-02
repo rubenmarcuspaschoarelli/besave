@@ -11,7 +11,9 @@ Serve de complemento e de reserva quando o WhatsApp cai.
 - Pausa aleatória de 3–6 s entre todas as requisições; 403/429 para o site na rodada e grava pausa em `estado/pausas.json` (ver §Pausa automática após bloqueio).
 - Grava só a URL **limpa** da loja (`/dp/{ASIN}`, ML sem query, `/product/{shop}/{item}`): marca de afiliado
   de terceiro (`tag=`, `matt_`, `utm_`...) nunca vai para o banco nem para o log.
-- Cotas: até 5 por menu e 30 por rodada, em rodízio entre os sites (cerca de 10 cada).
+- Cotas: até 10 por menu, 30 por site (Pelando/Pechinchou) e 70 por rodada, em rodízio entre os sites.
+- Meta por site (Pelando/Pechinchou): se os menus não atingirem a meta (padrão 20), o complemento baixa
+  páginas individuais do sitemap do site até completar ou esgotar `complemento_max` (padrão 60) páginas.
 - Pula oferta já vista: estado local de 7 dias (`estado/vistas.json`), mesma rodada, mesmo produto na fila
   (24 h) ou numa oferta ativa com preço igual ou menor, mesmo título na fila (24 h, mesma loja, preço ±1%).
   Mais barata que a publicada **entra** (a duplicidade do robô das lojas desativa a mais cara).
@@ -98,6 +100,24 @@ todo). A próxima rodada volta a tentar.
 **Teto por site (`sites.PROMOBIT.teto`):** limita quantas ofertas o Promobit pode gravar por rodada
 (padrão 4). Independente do `redirect_max`: o teto conta gravações, o max conta chamadas ao redirect.
 
+## Complemento pelo sitemap
+
+Quando os menus de Pelando ou Pechinchou não atingem a **meta** de gravações por rodada (padrão 20
+para cada), o programa baixa páginas individuais do sitemap do site até completar a meta ou
+esgotar `complemento_max` páginas (padrão 60). Uma página por turno, em rodízio com os outros sites.
+
+- Sitemap baixado apenas quando necessário (lazy): se os menus já atingirem a meta, o sitemap não é
+  consultado e nenhuma requisição extra é feita.
+- Slug já visto no estado local (`estado/vistas.json`) ou na mesma rodada é pulado sem fazer requisição.
+- **3 páginas consecutivas sem dado** → o programa emite `estrutura mudou em sitemap` e desativa o
+  complemento para aquele site naquela rodada. O que fazer: baixe uma página individual do site
+  (ex.: `www.pelando.com.br/oferta/<slug>`), atualize a fixture em `tools/tests/fixtures/web/` e
+  o extrator `extrair_pelando_pagina` / `extrair_pechinchou_pagina` em `webapoio/extrair.py`. Duas
+  falhas não consecutivas (com uma boa no meio) não disparam o aviso — `_sm_falhas` zera.
+- Página 404 no sitemap: slug marcado como permanente no estado local (não tenta de novo nos
+  próximos 7 dias).
+- 403/429: mesmo comportamento dos menus — pausa automática (`pausa_bloqueio_horas`, padrão 12 h).
+
 ## Como ler o log
 
 `log\captura_web.log` (rotação diária, 14 dias). No fim de cada rodada, uma linha por site e menu:
@@ -108,6 +128,16 @@ todo). A próxima rodada volta a tentar.
 ```
 
 `nao_avaliadas` só aparece quando o site parou (403/429 ou `redirect_max` atingido): ofertas lidas que ficaram sem avaliação nessa rodada.
+
+Linha de meta (uma por site com meta configurada, ao fim da rodada):
+
+```
+[meta] Pelando: gravadas=22 meta=20 (menus=18, sitemap=4; paginas=4/60)
+[meta] Pechinchou: gravadas=14 meta=20 (menus=14, sitemap=0; paginas=0/60; abaixo da meta)
+```
+
+`sitemap=N` = ofertas gravadas pelo complemento do sitemap naquela rodada; `paginas=P/max` = páginas
+individuais baixadas / limite máximo. A linha sai em WARN quando `gravadas < meta` ("abaixo da meta").
 
 Linha de redirect do Promobit (uma por chamada):
 
@@ -132,7 +162,8 @@ O segundo número é `redirect_max` configurado. Quando chega a `(6/6)`, o Promo
 
 | aviso | o que fazer |
 |---|---|
-| `<site> estrutura mudou em <menu>` | O site mudou o HTML. Baixe a página de novo, refaça o recorte em `tools/tests/fixtures/web/` (veja o README de lá) e atualize o extrator em `webapoio/extrair.py`. Até lá o site só gera esse aviso. |
+| `<site> estrutura mudou em <menu>` | O site mudou o HTML da lista. Baixe a página de novo, refaça o recorte em `tools/tests/fixtures/web/` (veja o README de lá) e atualize o extrator em `webapoio/extrair.py`. Até lá o site só gera esse aviso. |
+| `<site> estrutura mudou em sitemap` | O site mudou o HTML da página individual. Baixe uma oferta (ex.: `pelando.com.br/oferta/<slug>`), atualize a fixture e o extrator `extrair_pelando_pagina` / `extrair_pechinchou_pagina`. O complemento do sitemap fica desativado até a próxima rodada. |
 | `<site> bloqueado (HTTP 403/429)` | O site recusou o IP. O programa pausa automaticamente por `pausa_bloqueio_horas` (padrão 12 h). Para reativar antes: edite ou apague `estado/pausas.json`. Se bloquear com frequência, aumente `intervalo_redirect_s` ou reduza `redirect_max` no config (Promobit), ou desligue o site (`sites.<SITE>.habilitado: false`). |
 | `<site> sem resposta` | Timeout ou erro 5xx duas vezes. Se repetir, confira a internet do PC e o site no navegador. |
 | `banco fora do ar; gravadas N oferta(s) antes da falha` | Confira wallet, senha e rede. As já gravadas ficam; a próxima rodada tenta de novo. |

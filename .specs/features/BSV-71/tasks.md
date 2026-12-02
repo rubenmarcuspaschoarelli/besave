@@ -148,7 +148,7 @@
 **Tests**: nenhum (docs)
 **Gate**: build
 
-**Status**: [ ] pending
+**Status**: [x] done
 
 ---
 
