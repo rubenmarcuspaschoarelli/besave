@@ -4,7 +4,6 @@ from decimal import Decimal
 
 import pytest
 from web_falso import (
-    AGORA,
     _astro,
     deal_pelando,
     fixture,
@@ -257,9 +256,9 @@ def test_pechinchou_loja_amazon_fixture():
     """EXT-01: fixture real de /lojas/amazon com products.results."""
     extr = extrair_pechinchou(fixture('pechinchou_loja_amazon.html'))
     assert extr.erro is None
-    assert len(extr.ofertas) == 2
-    assert extr.ofertas[0].id_origem == '201:fone-bluetooth-jbl-tune-520bt'
-    assert extr.ofertas[0].preco_por == Decimal('149.90')
+    assert len(extr.ofertas) == 3
+    assert extr.ofertas[0].id_origem == '137617:aditivo-para-radiador-concentrado-2755-1l-luxcar'
+    assert extr.ofertas[0].preco_por == Decimal('10.90')
 
 
 def test_pelando_pagina_extrai_oferta_correta():
@@ -280,8 +279,8 @@ def test_pelando_pagina_fixture_real():
     """EXT-02: fixture pelando_pagina.html funciona."""
     extr = extrair_pelando_pagina(fixture('pelando_pagina.html'))
     assert extr.erro is None
-    assert extr.ofertas[0].slug == 'echo-dot-5-geracao-com-alexa'
-    assert extr.ofertas[0].preco_por == Decimal('189.90')
+    assert extr.ofertas[0].slug == 'kit-4-body-splash-feminino-inspiracao-oriental-498d'
+    assert extr.ofertas[0].preco_por == Decimal('46.00')
 
 
 def test_pechinchou_pagina_extrai_oferta_correta():
@@ -302,7 +301,7 @@ def test_pechinchou_pagina_fixture_real():
     """EXT-03: fixture pechinchou_pagina.html funciona."""
     extr = extrair_pechinchou_pagina(fixture('pechinchou_pagina.html'))
     assert extr.erro is None
-    assert extr.ofertas[0].preco_por == Decimal('23.97')
+    assert extr.ofertas[0].preco_por == Decimal('165.57')
 
 
 @pytest.mark.parametrize('extrator,pagina', [
@@ -322,7 +321,7 @@ def test_pagina_sem_dado_vira_erro_sem_excecao(extrator, pagina):
 
 def test_extratores_pagina_dicionario_completo():
     """EXTRATORES_PAGINA tem Pelando e Pechinchou mas não Promobit."""
-    from webapoio.oferta import PELANDO, PECHINCHOU, PROMOBIT
+    from webapoio.oferta import PECHINCHOU, PELANDO, PROMOBIT
     assert PELANDO in EXTRATORES_PAGINA
     assert PECHINCHOU in EXTRATORES_PAGINA
     assert PROMOBIT not in EXTRATORES_PAGINA

@@ -1,17 +1,27 @@
 """BSV-71 T4/T5: parsing XML do sitemap e complemento pelo sitemap."""
 
 import copy
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import datetime
 
-import pytest
-from web_falso import AGORA, AbrirFalso, BancoFalso, FIXTURES, Resposta, deal_pelando, iso, pagina_pelando, pagina_pelando_deal
+from web_falso import (
+    AGORA,
+    FIXTURES,
+    AbrirFalso,
+    BancoFalso,
+    Resposta,
+    deal_pelando,
+    iso,
+    pagina_pelando,
+    pagina_pelando_deal,
+)
 from webapoio.config import PADROES
-from webapoio.extrair import EXTRATORES_SITEMAP, extrair_sitemap_pechinchou, extrair_sitemap_pelando
+from webapoio.extrair import (
+    EXTRATORES_SITEMAP,
+    extrair_sitemap_pechinchou,
+    extrair_sitemap_pelando,
+)
 from webapoio.http import Http
 from webapoio.rodada import Rodada
-
-UTC = timezone.utc
 
 PEL = 'https://www.pelando.com.br/recentes'
 SM_URL = 'https://www.pelando.com.br/sitemaps/promotions_recent.xml'
@@ -19,7 +29,7 @@ SM_URL = 'https://www.pelando.com.br/sitemaps/promotions_recent.xml'
 
 def _sm_xml(*slugs):
     urls = '\n'.join(
-        f'  <url><loc>https://www.pelando.com.br/oferta/{s}</loc>'
+        f'  <url><loc>https://www.pelando.com.br/d/{s}</loc>'
         f'<lastmod>2026-11-25T20:00:00Z</lastmod></url>'
         for s in slugs
     )
@@ -28,7 +38,7 @@ def _sm_xml(*slugs):
 
 
 def _oferta_url(slug):
-    return f'https://www.pelando.com.br/oferta/{slug}'
+    return f'https://www.pelando.com.br/d/{slug}'
 
 
 def _pagina_oferta(slug, n, **extra):
@@ -60,21 +70,21 @@ def rodar_sm(rotas, c=None, banco=None, vistas=None):
 
 
 def _dt(s):
-    return datetime.fromisoformat(s.replace('Z', '+00:00'))
+    return datetime.fromisoformat(s)
 
 
 # -- SIT-01..06: parsing do sitemap do Pelando -----------------------------------------------------------
 
 def test_sitemap_pelando_fixture():
-    """SIT-01: fixture parseia 4 URLs; 3 com lastmod, 1 sem."""
+    """SIT-01: fixture parseia 4 URLs reais (/d/); 3 com lastmod, 1 sem."""
     xml = (FIXTURES / 'pelando_sitemap.xml').read_text(encoding='utf-8')
     entradas = extrair_sitemap_pelando(xml)
     assert len(entradas) == 4
     slugs = [s for s, _, _ in entradas]
-    assert 'teclado-mecanico-rgb-200' in slugs
-    assert 'fone-bluetooth-anc-100' in slugs
-    assert 'cadeira-gamer-preta-300' in slugs
-    assert 'mouse-sem-fio-400' in slugs
+    assert 'kit-4-body-splash-feminino-inspiracao-oriental-498d' in slugs
+    assert 'monitor-gamer-samsung-odyssey-g5-32-qhd-165hz-1ms-9dcb' in slugs
+    assert 'perfume-feminino-flower-by-kenzo-eau-legere-30-ml-405a' in slugs
+    assert 'suporte-mesa-articulado-monitor-17-32-ergofirst-bf17' in slugs
 
 
 def test_sitemap_pelando_ordem_lastmod_decrescente():
@@ -82,11 +92,13 @@ def test_sitemap_pelando_ordem_lastmod_decrescente():
     xml = (FIXTURES / 'pelando_sitemap.xml').read_text(encoding='utf-8')
     entradas = extrair_sitemap_pelando(xml)
     slugs = [s for s, _, _ in entradas]
-    # 22:30 > 20:00 > 10:00 > None
-    assert slugs == ['teclado-mecanico-rgb-200', 'fone-bluetooth-anc-100',
-                     'cadeira-gamer-preta-300', 'mouse-sem-fio-400']
+    # 13:33 > 13:31 > 13:30 > None
+    assert slugs == ['kit-4-body-splash-feminino-inspiracao-oriental-498d',
+                     'monitor-gamer-samsung-odyssey-g5-32-qhd-165hz-1ms-9dcb',
+                     'perfume-feminino-flower-by-kenzo-eau-legere-30-ml-405a',
+                     'suporte-mesa-articulado-monitor-17-32-ergofirst-bf17']
     # lastmod dt correto
-    assert entradas[0][2] == _dt('2026-11-25T22:30:00Z')
+    assert entradas[0][2] == _dt('2026-12-02T13:33:36Z')
     assert entradas[3][2] is None
 
 
@@ -121,12 +133,14 @@ def test_sitemap_pelando_namespace_diferente_retorna_vazio():
 # -- SIT-07..11: parsing do sitemap do Pechinchou --------------------------------------------------------
 
 def test_sitemap_pechinchou_fixture():
-    """SIT-07: fixture parseia 3 URLs na ordem do arquivo, todas com lastmod None."""
+    """SIT-07: fixture parseia 3 URLs reais na ordem do arquivo, todas com lastmod None."""
     xml = (FIXTURES / 'pechinchou_sitemap.xml').read_text(encoding='utf-8')
     entradas = extrair_sitemap_pechinchou(xml)
     assert len(entradas) == 3
     slugs = [s for s, _, _ in entradas]
-    assert slugs == ['lampada-led-rgb-100', 'carregador-rapido-usb-c-200', 'fone-intra-auricular-300']
+    assert slugs == ['tormented-souls-2-ps5-midia-fisica',
+                     'caixa-de-pilha-aaa-com-40-unidades-elgin-palito-tubo-zinco',
+                     'manta-para-sofa-gigante-decorativa-protetora-240x180']
 
 
 def test_sitemap_pechinchou_lastmod_sempre_none():
@@ -174,7 +188,7 @@ def test_extratores_sitemap_dict():
 
 # -- SIT-13..22: complemento pelo sitemap na rodada -------------------------------------------------------
 
-from webapoio.http import Bloqueado, SemResposta
+from webapoio.http import Bloqueado
 
 _PAGINA_VAZIA = Resposta(200, '<html></html>')  # extrator de página Pelando não encontra `deal`
 
@@ -232,7 +246,7 @@ def test_complemento_skip_slug_em_novas_vistas():
         _oferta_url('slug-gravado'): Resposta(200, _pagina_oferta('slug-gravado', 10)),
         _oferta_url('slug-novo'): Resposta(200, _pagina_oferta('slug-novo', 11)),
     }
-    r, rodada_obj, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=2, complemento_max=5, por_menu=1))
+    r, rodada_obj, _abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=2, complemento_max=5, por_menu=1))
     assert r.gravadas == 2
     # slug-gravado foi gravado → entra em novas_vistas; numa segunda passagem seria pulado
     assert 'PELANDO:slug:slug-gravado' in rodada_obj.novas_vistas
@@ -249,8 +263,6 @@ def test_complemento_3_falhas_estrutura_mudou():
         _oferta_url('pg-3'): _PAGINA_VAZIA,
     }
     r, _, _, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
-    from webapoio.oferta import PELANDO
-    from webapoio.rodada import NOMES
     assert any('estrutura mudou em sitemap' in p for _, p in r.problemas)
     assert r.gravadas == 0
 
@@ -291,7 +303,7 @@ def test_complemento_bloqueado_para_site():
         SM_URL: Resposta(200, xml),
         _oferta_url('pg-bloq'): Resposta(erro=Bloqueado(403)),
     }
-    r, rodada_obj, _, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
+    r, _rodada_obj, _, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
     assert any('bloqueado' in p for _, p in r.problemas)
     # sitemap não produziu nenhuma gravação
     assert r.gravadas == 0
@@ -306,9 +318,9 @@ def test_complemento_para_em_complemento_max():
         **{_oferta_url(f's{i}'): _PAGINA_VAZIA for i in range(1, 6)},
     }
     # complemento_max=2 → no máximo 2 lidas; meta alta para não parar antes
-    r, rodada_obj, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=10, complemento_max=2))
+    _r, _rodada_obj, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=10, complemento_max=2))
     # Verificar que foram feitos no máximo 2 requests a URLs do sitemap
-    sm_reqs = [u for u in abrir.urls if '/oferta/s' in u]
+    sm_reqs = [u for u in abrir.urls if '/d/s' in u]
     assert len(sm_reqs) <= 2
 
 
@@ -345,16 +357,34 @@ def test_complemento_reset_sm_falhas_apos_boa():
     assert not any('estrutura mudou' in p for _, p in r.problemas)
 
 
+def test_complemento_descarte_nao_para():
+    """SIT-24: descarte (loja_fora) no sitemap não encerra o complemento; 3 boas são gravadas."""
+    xml = _sm_xml('fora-1', 'boa-2', 'boa-3', 'boa-4')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('fora-1'): Resposta(200, _pagina_oferta(
+            'fora-1', 1, url='https://www.magazineluiza.com.br/produto/p/abc123/')),
+        _oferta_url('boa-2'): Resposta(200, _pagina_oferta('boa-2', 2)),
+        _oferta_url('boa-3'): Resposta(200, _pagina_oferta('boa-3', 3)),
+        _oferta_url('boa-4'): Resposta(200, _pagina_oferta('boa-4', 4)),
+    }
+    r, _, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=3, complemento_max=10))
+    assert r.gravadas == 3
+    assert _oferta_url('fora-1') in abrir.urls
+
+
 def test_complemento_entrada_velha_pulada_sem_request():
     """SIT-05: entrada com lastmod mais velho que idade_max_horas é pulada sem fazer request."""
     from datetime import timedelta
+
     from web_falso import AGORA
     # lastmod de 48h atrás (padrão idade_max_horas=24)
     lastmod_velho = (AGORA - timedelta(hours=48)).strftime('%Y-%m-%dT%H:%M:%SZ')
     xml = (f'<?xml version="1.0"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-           f'  <url><loc>https://www.pelando.com.br/oferta/entrada-velha</loc>'
+           f'  <url><loc>https://www.pelando.com.br/d/entrada-velha</loc>'
            f'<lastmod>{lastmod_velho}</lastmod></url>\n'
-           f'  <url><loc>https://www.pelando.com.br/oferta/entrada-nova</loc>'
+           f'  <url><loc>https://www.pelando.com.br/d/entrada-nova</loc>'
            f'<lastmod>2026-11-25T23:00:00Z</lastmod></url>\n'
            f'</urlset>')
     rotas = {

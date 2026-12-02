@@ -1,9 +1,15 @@
 """BSV-71 T6: linhas [meta] e emissão no cli."""
 
 import copy
-import logging
 
-from web_falso import AGORA, AbrirFalso, BancoFalso, Resposta, deal_pelando, pagina_pelando
+from web_falso import (
+    AGORA,
+    AbrirFalso,
+    BancoFalso,
+    Resposta,
+    deal_pelando,
+    pagina_pelando,
+)
 from webapoio.config import PADROES
 from webapoio.http import Http
 from webapoio.rodada import Rodada, linhas_meta
@@ -78,7 +84,7 @@ def test_meta_sem_sitemap_paginas_zero():
 
 def test_meta_com_sitemap_reflete_paginas():
     """META-04: com sitemap, gravadas e paginas do sitemap refletidos na linha."""
-    from tests.test_web_sitemap import _sm_xml, _oferta_url, _pagina_oferta
+    from tests.test_web_sitemap import _oferta_url, _pagina_oferta, _sm_xml
     xml = _sm_xml('fone-m1')
     rotas = {
         PEL: Resposta(200, pagina_pelando([])),
@@ -123,6 +129,7 @@ def test_meta_cli_tem_chamada_warning(caplog):
     """META-07: linhas_meta com abaixo=True → caller deve usar log.warning (testado no cli.py)."""
     # Verifica que cli.py contém a lógica de warning para abaixo da meta
     import inspect
+
     from webapoio import cli
     fonte = inspect.getsource(cli)
     assert 'linhas_meta' in fonte

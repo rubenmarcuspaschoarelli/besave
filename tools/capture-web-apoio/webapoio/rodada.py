@@ -155,6 +155,19 @@ class Rodada:
                              sitemap_cfg=sitemap_cfg, complemento_max=complemento_max)
                 self.sites.append(site)
 
+    def _parar_bloqueado(self, site, codigo):
+        """Para o site por bloqueio (403/429): registra problema, preenche nao_avaliadas e agenda pausa."""
+        self._problema(site, f'bloqueado (HTTP {codigo})')
+        site.parado = True
+        for m in site.menus:
+            m.resumo.nao_avaliadas = m.resumo.lidas - m.resumo.avaliadas
+        if site._sm_menu_obj is not None:
+            sm = site._sm_menu_obj
+            sm.resumo.nao_avaliadas = site._sm_lidas - sm.resumo.avaliadas
+        if not self.simular:
+            horas = self.cfg.get('pausa_bloqueio_horas', 12)
+            self.r.pausas_novas[site.chave] = self.agora() + timedelta(hours=horas)
+
     # -- laço ---------------------------------------------------------------------------------------
     def executar(self):
         teto = self.cfg['teto_rodada']
@@ -231,13 +244,7 @@ class Rodada:
             except Bloqueado as e:
                 log.warning('%s bloqueado (HTTP %s) em %s; site parado na rodada',
                             NOMES[site.chave], e.codigo, menu.rotulo)
-                self._problema(site, f'bloqueado (HTTP {e.codigo})')
-                site.parado = True
-                for m in site.menus:
-                    m.resumo.nao_avaliadas = m.resumo.lidas - m.resumo.avaliadas
-                if not self.simular:
-                    horas = self.cfg.get('pausa_bloqueio_horas', 12)
-                    self.r.pausas_novas[site.chave] = self.agora() + timedelta(hours=horas)
+                self._parar_bloqueado(site, e.codigo)
                 return False
         # menus esgotados: tenta complemento pelo sitemap
         if (site.meta is not None and site.sitemap_cfg and not site._sm_fim and not site.parado
@@ -246,7 +253,7 @@ class Rodada:
         return False
 
     def _turno_sitemap(self, site):
-        """Um request de página por chamada; avança no sitemap até meta/complemento_max/fim."""
+        """Avança no sitemap até gravar uma oferta, esgotar o complemento ou o sitemap acabar."""
         if site._sm_fim or site.parado:
             return False
         if site.meta is not None and site.gravadas >= site.meta:
@@ -266,11 +273,7 @@ class Rodada:
                 return False
             except Bloqueado as e:
                 log.warning('%s bloqueado (HTTP %s) no sitemap; site parado', NOMES[site.chave], e.codigo)
-                self._problema(site, f'bloqueado (HTTP {e.codigo})')
-                site.parado = True
-                if not self.simular:
-                    horas = self.cfg.get('pausa_bloqueio_horas', 12)
-                    self.r.pausas_novas[site.chave] = self.agora() + timedelta(hours=horas)
+                self._parar_bloqueado(site, e.codigo)
                 return False
             site._sm_entradas = extrator(xml)
             if not site._sm_entradas:
@@ -278,7 +281,7 @@ class Rodada:
                 site._sm_fim = True
                 return False
 
-        # Avança no sitemap, 1 request por chamada
+        # Percorre o sitemap até gravar uma oferta ou atingir condição terminal
         while site._sm_pos < len(site._sm_entradas):
             if site._sm_lidas >= site.complemento_max:
                 site._sm_fim = True
@@ -305,7 +308,9 @@ class Rodada:
                 continue
 
             site._sm_lidas += 1
-            # 1 request por chamada — retorna após este
+            sm_menu = self._sm_menu(site)
+            sm_menu.resumo.lidas += 1
+
             extrator_pagina = EXTRATORES_PAGINA.get(site.chave)
             if not extrator_pagina:
                 site._sm_fim = True
@@ -313,35 +318,33 @@ class Rodada:
             try:
                 html_pagina = self.http.get(url_pagina)
             except SemResposta as e:
+                sm_menu.resumo.avaliadas += 1
                 if '404' in str(e):
-                    # página inexistente: marca slug permanente
                     self.novas_vistas[chave_slug_sm] = self.agora().isoformat().replace('+00:00', 'Z')
+                    sm_menu.resumo.descartes['sem_pagina'] += 1
                 else:
                     log.warning('%s sitemap pagina sem resposta (%s): %s', NOMES[site.chave], e, url_pagina)
-                return True  # processou 1 URL; pode ter mais no sitemap
+                continue  # descarte: tenta a próxima entrada no mesmo turno
             except Bloqueado as e:
                 log.warning('%s bloqueado (HTTP %s) em pagina do sitemap; site parado',
                             NOMES[site.chave], e.codigo)
-                self._problema(site, f'bloqueado (HTTP {e.codigo})')
-                site.parado = True
-                if not self.simular:
-                    horas = self.cfg.get('pausa_bloqueio_horas', 12)
-                    self.r.pausas_novas[site.chave] = self.agora() + timedelta(hours=horas)
+                self._parar_bloqueado(site, e.codigo)
                 return False
 
             site._sm_paginas += 1
             extr = extrator_pagina(html_pagina)
             if extr.erro or not extr.ofertas:
+                sm_menu.resumo.avaliadas += 1
+                sm_menu.resumo.descartes['pagina_sem_dado'] += 1
                 site._sm_falhas += 1
                 if site._sm_falhas >= 3:
                     log.error('%s sitemap: estrutura mudou (3 paginas sem dado)', NOMES[site.chave])
                     self._problema(site, 'estrutura mudou em sitemap')
                     site._sm_fim = True
                     return False
-                return True  # página ruim mas pode haver mais; falhas < 3
+                continue  # página ruim mas < 3 falhas; tenta a próxima entrada
             site._sm_falhas = 0
             oferta = extr.ofertas[0]
-            sm_menu = self._sm_menu(site)
             if self._processar(site, sm_menu, oferta):
                 site.gravadas += 1
                 site._sm_gravadas += 1
@@ -349,7 +352,7 @@ class Rodada:
                 if site.teto is not None and site.gravadas >= site.teto:
                     site.parado = True
                 return True
-            return False
+            continue  # descarte (loja_fora, antiga, etc.): _processar registrou o motivo; tenta próxima
 
         site._sm_fim = True
         return False
@@ -357,9 +360,9 @@ class Rodada:
     def _sm_menu(self, site):
         """_Menu sintético (criado uma vez) para contabilizar o sitemap no resumo."""
         if site._sm_menu_obj is None:
-            m = _Menu(site.sitemap_cfg or '', '[sitemap]')
+            m = _Menu(site.sitemap_cfg or '', 'sitemap')
             site._sm_menu_obj = m
-            self.r.resumo[(NOMES[site.chave], '[sitemap]')] = m.resumo
+            self.r.resumo[(NOMES[site.chave], 'sitemap')] = m.resumo
         return site._sm_menu_obj
 
     def _baixar(self, site, menu):
@@ -512,7 +515,7 @@ def linhas_meta(resultado, cfg):
         sm_paginas = sm.paginas if sm else 0
         menus_gravadas = sum(
             r.gravadas for (site, rot), r in resultado.resumo.items()
-            if site == nome and rot != '[sitemap]'
+            if site == nome and rot != 'sitemap'
         )
         total = menus_gravadas + sm_gravadas
         abaixo = total < meta
