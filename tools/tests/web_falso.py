@@ -66,8 +66,25 @@ def redirect_promobit(url):
             f'<p>Se isso não ocorrer, <a href="{url}">clique aqui.</a></p></html>')
 
 
+def pagina_pelando_deal(deal):
+    """Página individual do Pelando (ilha Astro com prop `deal`)."""
+    props = {'deal': _astro(deal), 'initialMetaInfo': [0, {}]}
+    return ('<html><body><astro-island uid="Z2" props="'
+            + html.escape(json.dumps(props), quote=True) + '"></astro-island></body></html>')
+
+
 def pagina_pechinchou(promos):
     return _next({'props': {'pageProps': {'promos': {'results': promos}}}})
+
+
+def pagina_pechinchou_loja(products):
+    """Página de loja do Pechinchou (/lojas/amazon) com `products.results`."""
+    return _next({'props': {'pageProps': {'products': {'results': products}}}})
+
+
+def pagina_pechinchou_promo(promo):
+    """Página individual do Pechinchou (__NEXT_DATA__.props.pageProps.promo)."""
+    return _next({'props': {'pageProps': {'promo': promo}}})
 
 
 def promo_pechinchou(n, url=None, preco='15.00', antigo='20.00', status='ACTIVE', criada=None,

@@ -78,7 +78,7 @@ def _pelando(item):
     store = item.get('store') if isinstance(item.get('store'), dict) else {}
     of = Oferta(PELANDO, str(item['id']), _texto(item['title']), reais(item.get('price')), None,
                 data_iso(item['createdAt']), url=_texto(item['sourceUrl']),
-                loja_origem=_texto(store.get('name')))
+                loja_origem=_texto(store.get('name')), slug=_texto(item.get('slug', '')))
     if item.get('status') != 'active':
         of.invalida = 'status'
     elif item.get('kind') != 'promotion':
@@ -167,8 +167,51 @@ def _pechinchou(item):
 def extrair_pechinchou(pagina):
     itens, erro = _next_data(pagina, ('props', 'pageProps', 'promos', 'results'))
     if erro:
-        return Extracao(erro=erro)
+        # página de loja usa products.results (ex.: /lojas/amazon)
+        itens, erro2 = _next_data(pagina, ('props', 'pageProps', 'products', 'results'))
+        if erro2:
+            return Extracao(erro=erro)
     return _montar(itens, ('id', 'slug', 'title', 'created_at', 'status', 'long_url'), _pechinchou)
+
+
+def _props_pelando_pagina(pagina):
+    """Encontra a ilha Astro com prop `deal` (página individual)."""
+    for tag in _ILHA.findall(pagina):
+        m = _PROPS.search(tag)
+        # props é HTML-escaped: "deal" vira &quot;deal&quot;
+        if m and '&quot;deal&quot;' in m.group(1):
+            try:
+                return json.loads(html.unescape(m.group(1)))
+            except ValueError:
+                return None
+    return None
+
+
+def extrair_pelando_pagina(pagina):
+    """Extrai oferta da página individual do Pelando (ilha Astro com prop `deal`)."""
+    props = _props_pelando_pagina(pagina or '')
+    if not isinstance(props, dict):
+        return Extracao(erro='sem a ilha com deal')
+    deal = _astro(props.get('deal'))
+    if not isinstance(deal, dict):
+        return Extracao(erro='sem deal')
+    return _montar([deal], ('id', 'title', 'sourceUrl', 'createdAt', 'status', 'kind'), _pelando)
+
+
+def extrair_pechinchou_pagina(pagina):
+    """Extrai oferta da página individual do Pechinchou (__NEXT_DATA__.props.pageProps.promo)."""
+    m = _NEXT.search(pagina or '')
+    if not m:
+        return Extracao(erro='sem __NEXT_DATA__')
+    try:
+        dado = json.loads(m.group(1))
+    except ValueError:
+        return Extracao(erro='__NEXT_DATA__ inválido')
+    pageprops = dado.get('props', {}).get('pageProps', {}) if isinstance(dado, dict) else {}
+    promo = pageprops.get('promo') if isinstance(pageprops, dict) else None
+    if not isinstance(promo, dict):
+        return Extracao(erro='sem props.pageProps.promo')
+    return _montar([promo], ('id', 'slug', 'title', 'created_at', 'status', 'long_url'), _pechinchou)
 
 
 # -- Redirect do Promobit -----------------------------------------------------------------------------
@@ -189,3 +232,4 @@ def url_redirect_promobit(pagina):
 
 
 EXTRATORES = {PELANDO: extrair_pelando, PROMOBIT: extrair_promobit, PECHINCHOU: extrair_pechinchou}
+EXTRATORES_PAGINA = {PELANDO: extrair_pelando_pagina, PECHINCHOU: extrair_pechinchou_pagina}

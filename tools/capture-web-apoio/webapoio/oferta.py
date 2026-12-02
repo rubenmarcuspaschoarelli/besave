@@ -23,10 +23,17 @@ class Oferta:
     loja_origem: str = ''
     cupons: list = field(default_factory=list)
     invalida: str | None = None
+    slug: str = ''
 
     @property
     def chave_local(self):
         return f'{self.site}:{self.id_origem}'
+
+    @property
+    def chave_slug(self):
+        """Chave de estado baseada em slug, ou None se não há slug."""
+        s = self.slug or (self.id_origem.split(':', 1)[1] if self.site == 'PECHINCHOU' and ':' in self.id_origem else '')
+        return f'{self.site}:slug:{s}' if s else None
 
 
 def reais(valor):
