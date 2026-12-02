@@ -75,7 +75,7 @@
 **Tests**: `test_web_estado.py` (novo arquivo) ou adicionar em `test_web_filtros.py`
 **Gate**: quick
 
-**Status**: [ ] pending
+**Status**: [x] done
 
 ---
 

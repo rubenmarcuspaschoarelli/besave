@@ -227,7 +227,11 @@ class Rodada:
         if motivo not in INVALIDAS:
             menu.resumo.validas += 1
         if motivo in PERMANENTES and oferta.id_origem:
-            self.novas_vistas[oferta.chave_local] = self.agora().isoformat().replace('+00:00', 'Z')
+            ts = self.agora().isoformat().replace('+00:00', 'Z')
+            self.novas_vistas[oferta.chave_local] = ts
+            cs = oferta.chave_slug
+            if cs:
+                self.novas_vistas[cs] = ts
         if motivo != 'gravada':
             menu.resumo.descartes[motivo] += 1
             return False
@@ -275,6 +279,11 @@ class Rodada:
                 url = None
             if not url:
                 return 'sem_url', None
+        if oferta.chave_local in self.vistas:
+            return 'vista_local', None
+        cs = oferta.chave_slug
+        if cs and cs in self.vistas:
+            return 'vista_local', None
         if eh_encurtador(url):
             url = resolver_encurtador(url, self.http.location)
             if not url:
@@ -284,9 +293,6 @@ class Rodada:
             if motivo == 'loja_fora':
                 log.info('%s %s: loja fora (%s)', NOMES[site.chave], oferta.id_origem, host(url))
             return motivo, None
-
-        if oferta.chave_local in self.vistas:
-            return 'vista_local', None
         chave, trecho = chave_loja(limpa)
         id_produto = chave or limpa
         if id_produto in self.chaves_rodada:
