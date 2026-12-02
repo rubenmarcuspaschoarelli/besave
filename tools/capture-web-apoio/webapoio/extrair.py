@@ -214,6 +214,82 @@ def extrair_pechinchou_pagina(pagina):
     return _montar([promo], ('id', 'slug', 'title', 'created_at', 'status', 'long_url'), _pechinchou)
 
 
+# -- Sitemap XML ---------------------------------------------------------------------------------------
+
+import xml.etree.ElementTree as _ET
+from datetime import datetime as _dt, timezone as _tz
+from urllib.parse import urlsplit as _urlsplit
+
+
+def _slug_de_url(url):
+    """Extrai o último segmento do path como slug; None se ausente ou vazio."""
+    if not isinstance(url, str):
+        return None
+    path = _urlsplit(url).path.rstrip('/')
+    seg = path.rsplit('/', 1)[-1]
+    return seg if seg else None
+
+
+def _lastmod_dt(texto):
+    """Parseia ISO 8601 / date para datetime UTC aware; None em caso de erro."""
+    if not isinstance(texto, str):
+        return None
+    s = texto.strip()
+    for fmt in ('%Y-%m-%dT%H:%M:%S%z', '%Y-%m-%dT%H:%M:%S.%f%z', '%Y-%m-%d'):
+        try:
+            d = _dt.strptime(s, fmt)
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=_tz.utc)
+            return d
+        except ValueError:
+            pass
+    return None
+
+
+def _parse_sitemap(xml_texto, ns_url, lastmod_key, sort_by_lastmod):
+    """Parseia sitemap; ns_url=None aceita qualquer namespace."""
+    if not isinstance(xml_texto, str) or not xml_texto.strip():
+        return []
+    try:
+        root = _ET.fromstring(xml_texto)
+    except _ET.ParseError:
+        return []
+    ns = ''
+    tag = root.tag
+    if tag.startswith('{'):
+        ns_atual = tag[1:tag.index('}')]
+        if ns_url is not None and ns_atual != ns_url:
+            return []
+        ns = f'{{{ns_atual}}}'
+    entradas = []
+    for url_el in root.iterfind(f'{ns}url'):
+        loc_el = url_el.find(f'{ns}loc')
+        if loc_el is None or not (loc_el.text or '').strip():
+            continue
+        url = loc_el.text.strip()
+        slug = _slug_de_url(url)
+        if not slug:
+            continue
+        lm_el = url_el.find(f'{ns}{lastmod_key}')
+        lm = _lastmod_dt(lm_el.text) if lm_el is not None else None
+        entradas.append((slug, url, lm))
+    if sort_by_lastmod:
+        # None vai para o fim; demais ordem decrescente
+        entradas.sort(key=lambda e: (e[2] is None, -(e[2].timestamp() if e[2] else 0)))
+    return entradas
+
+
+def extrair_sitemap_pelando(xml_texto):
+    """Lista de (slug, url, lastmod_dt) ordenada por lastmod decrescente; sem lastmod → fim."""
+    return _parse_sitemap(xml_texto, 'http://www.sitemaps.org/schemas/sitemap/0.9', 'lastmod', True)
+
+
+def extrair_sitemap_pechinchou(xml_texto):
+    """Lista de (slug, url, None) na ordem do arquivo."""
+    entradas = _parse_sitemap(xml_texto, None, 'lastmod', False)
+    return [(s, u, None) for s, u, _ in entradas]
+
+
 # -- Redirect do Promobit -----------------------------------------------------------------------------
 
 _L_SCRIPT = re.compile(r"\bl\s*=\s*'([^']+)'")
@@ -233,3 +309,4 @@ def url_redirect_promobit(pagina):
 
 EXTRATORES = {PELANDO: extrair_pelando, PROMOBIT: extrair_promobit, PECHINCHOU: extrair_pechinchou}
 EXTRATORES_PAGINA = {PELANDO: extrair_pelando_pagina, PECHINCHOU: extrair_pechinchou_pagina}
+EXTRATORES_SITEMAP = {PELANDO: extrair_sitemap_pelando, PECHINCHOU: extrair_sitemap_pechinchou}

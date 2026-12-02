@@ -93,7 +93,7 @@
 **Tests**: `test_web_sitemap.py` (novo arquivo)
 **Gate**: quick
 
-**Status**: [ ] pending
+**Status**: [x] done
 
 ---
 
