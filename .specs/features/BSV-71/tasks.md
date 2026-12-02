@@ -115,7 +115,7 @@
 **Tests**: `test_web_sitemap.py` (adicionar casos de complemento)
 **Gate**: full
 
-**Status**: [ ] pending
+**Status**: [x] done
 
 ---
 

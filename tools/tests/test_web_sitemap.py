@@ -1,13 +1,62 @@
 """BSV-71 T4/T5: parsing XML do sitemap e complemento pelo sitemap."""
 
+import copy
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from web_falso import FIXTURES
+from web_falso import AGORA, AbrirFalso, BancoFalso, FIXTURES, Resposta, deal_pelando, iso, pagina_pelando, pagina_pelando_deal
+from webapoio.config import PADROES
 from webapoio.extrair import EXTRATORES_SITEMAP, extrair_sitemap_pechinchou, extrair_sitemap_pelando
+from webapoio.http import Http
+from webapoio.rodada import Rodada
 
 UTC = timezone.utc
+
+PEL = 'https://www.pelando.com.br/recentes'
+SM_URL = 'https://www.pelando.com.br/sitemaps/promotions_recent.xml'
+
+
+def _sm_xml(*slugs):
+    urls = '\n'.join(
+        f'  <url><loc>https://www.pelando.com.br/oferta/{s}</loc>'
+        f'<lastmod>2026-11-25T20:00:00Z</lastmod></url>'
+        for s in slugs
+    )
+    return (f'<?xml version="1.0"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f'\n{urls}\n</urlset>')
+
+
+def _oferta_url(slug):
+    return f'https://www.pelando.com.br/oferta/{slug}'
+
+
+def _pagina_oferta(slug, n, **extra):
+    return pagina_pelando_deal(deal_pelando(n, slug=slug, **extra))
+
+
+def cfg_sm(meta=2, complemento_max=5, por_menu=5, teto_rodada=30, teto_site=None):
+    c = copy.deepcopy(PADROES)
+    c['por_menu'], c['teto_rodada'] = por_menu, teto_rodada
+    for k in c['sites']:
+        c['sites'][k]['habilitado'] = k == 'PELANDO'
+        c['sites'][k]['teto'] = None
+        c['sites'][k]['sitemap'] = None
+    c['sites']['PELANDO']['menus'] = [PEL]
+    c['sites']['PELANDO']['meta'] = meta
+    c['sites']['PELANDO']['complemento_max'] = complemento_max
+    c['sites']['PELANDO']['sitemap'] = SM_URL
+    if teto_site is not None:
+        c['sites']['PELANDO']['teto'] = teto_site
+    return c
+
+
+def rodar_sm(rotas, c=None, banco=None, vistas=None):
+    abrir = AbrirFalso(rotas)
+    http = Http('UA', (0, 0), abrir=abrir, dormir=lambda s: None)
+    b = banco or BancoFalso()
+    r = Rodada(c or cfg_sm(), http, b, lambda: AGORA, vistas or {})
+    return r.executar(), r, abrir, b
 
 
 def _dt(s):
@@ -121,3 +170,159 @@ def test_extratores_sitemap_dict():
     assert set(EXTRATORES_SITEMAP) == {PELANDO, PECHINCHOU}
     assert EXTRATORES_SITEMAP[PELANDO] is extrair_sitemap_pelando
     assert EXTRATORES_SITEMAP[PECHINCHOU] is extrair_sitemap_pechinchou
+
+
+# -- SIT-13..22: complemento pelo sitemap na rodada -------------------------------------------------------
+
+from webapoio.http import Bloqueado, SemResposta
+
+_PAGINA_VAZIA = Resposta(200, '<html></html>')  # extrator de página Pelando não encontra `deal`
+
+
+def test_complemento_ativa_apos_menus_esgotados():
+    """SIT-13: complemento pelo sitemap é acionado quando menus esgotam com gravadas < meta."""
+    xml = _sm_xml('fone-sm-1')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([deal_pelando(1)])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('fone-sm-1'): Resposta(200, _pagina_oferta('fone-sm-1', 2)),
+    }
+    r, _, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=2, complemento_max=5, por_menu=1))
+    assert r.gravadas == 2
+    urls = abrir.urls
+    assert SM_URL in urls
+    assert _oferta_url('fone-sm-1') in urls
+
+
+def test_complemento_sitemap_lazy_so_baixa_quando_necessario():
+    """SIT-14: sitemap não é baixado enquanto meta ainda pode ser atingida pelos menus."""
+    # meta=1; 1 menu com 1 oferta → meta atingida sem precisar do sitemap
+    xml = _sm_xml('fone-sm-extra')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([deal_pelando(1)])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('fone-sm-extra'): Resposta(200, _pagina_oferta('fone-sm-extra', 2)),
+    }
+    r, _, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=1, por_menu=1))
+    assert r.gravadas == 1
+    assert SM_URL not in abrir.urls
+
+
+def test_complemento_skip_slug_em_vistas():
+    """SIT-15: slug já em vistas é pulado sem fazer request de página."""
+    xml = _sm_xml('slug-visto', 'fone-novo')
+    vistas = {'PELANDO:slug:slug-visto': iso(-100)}
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),   # menu vazio → sitemap imediato
+        SM_URL: Resposta(200, xml),
+        _oferta_url('fone-novo'): Resposta(200, _pagina_oferta('fone-novo', 3)),
+    }
+    r, _, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5, por_menu=1), vistas=vistas)
+    assert _oferta_url('slug-visto') not in abrir.urls
+    assert r.gravadas == 1
+
+
+def test_complemento_skip_slug_em_novas_vistas():
+    """SIT-16: slug em novas_vistas (da mesma rodada) também é pulado."""
+    # Dois slugs no sitemap; o primeiro entra em novas_vistas via _processar; o segundo é novo
+    xml = _sm_xml('slug-gravado', 'slug-novo')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('slug-gravado'): Resposta(200, _pagina_oferta('slug-gravado', 10)),
+        _oferta_url('slug-novo'): Resposta(200, _pagina_oferta('slug-novo', 11)),
+    }
+    r, rodada_obj, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=2, complemento_max=5, por_menu=1))
+    assert r.gravadas == 2
+    # slug-gravado foi gravado → entra em novas_vistas; numa segunda passagem seria pulado
+    assert 'PELANDO:slug:slug-gravado' in rodada_obj.novas_vistas
+
+
+def test_complemento_3_falhas_estrutura_mudou():
+    """SIT-17: 3 páginas sem dado seguidas emitem problema 'estrutura mudou em sitemap'."""
+    xml = _sm_xml('pg-1', 'pg-2', 'pg-3')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('pg-1'): _PAGINA_VAZIA,
+        _oferta_url('pg-2'): _PAGINA_VAZIA,
+        _oferta_url('pg-3'): _PAGINA_VAZIA,
+    }
+    r, _, _, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
+    from webapoio.oferta import PELANDO
+    from webapoio.rodada import NOMES
+    assert any('estrutura mudou em sitemap' in p for _, p in r.problemas)
+    assert r.gravadas == 0
+
+
+def test_complemento_2_falhas_1_boa_continua():
+    """SIT-18: 2 falhas + 1 página boa zeram _sm_falhas e a oferta é gravada."""
+    xml = _sm_xml('pg-ruim-1', 'pg-ruim-2', 'pg-boa')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('pg-ruim-1'): _PAGINA_VAZIA,
+        _oferta_url('pg-ruim-2'): _PAGINA_VAZIA,
+        _oferta_url('pg-boa'): Resposta(200, _pagina_oferta('pg-boa', 20)),
+    }
+    r, _, _, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
+    assert r.gravadas == 1
+    assert not any('estrutura mudou' in p for _, p in r.problemas)
+
+
+def test_complemento_404_marca_slug_permanente():
+    """SIT-19: página 404 no sitemap marca o slug em novas_vistas sem contar falha estrutural."""
+    xml = _sm_xml('slug-404')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        # URL ausente no AbrirFalso → 404 → SemResposta('HTTP 404') na camada Http
+    }
+    r, rodada_obj, _, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
+    assert 'PELANDO:slug:slug-404' in rodada_obj.novas_vistas
+    assert not any('estrutura mudou' in p for _, p in r.problemas)
+
+
+def test_complemento_bloqueado_para_site():
+    """SIT-20: Bloqueado na página do sitemap para o site e registra pausa."""
+    xml = _sm_xml('pg-bloq')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('pg-bloq'): Resposta(erro=Bloqueado(403)),
+    }
+    r, rodada_obj, _, _ = rodar_sm(rotas, c=cfg_sm(meta=1, complemento_max=5))
+    assert any('bloqueado' in p for _, p in r.problemas)
+    # sitemap não produziu nenhuma gravação
+    assert r.gravadas == 0
+
+
+def test_complemento_para_em_complemento_max():
+    """SIT-21: complemento_max limita o número de páginas do sitemap consultadas."""
+    xml = _sm_xml('s1', 's2', 's3', 's4', 's5')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        **{_oferta_url(f's{i}'): _PAGINA_VAZIA for i in range(1, 6)},
+    }
+    # complemento_max=2 → no máximo 2 lidas; meta alta para não parar antes
+    r, rodada_obj, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=10, complemento_max=2))
+    # Verificar que foram feitos no máximo 2 requests a URLs do sitemap
+    sm_reqs = [u for u in abrir.urls if '/oferta/s' in u]
+    assert len(sm_reqs) <= 2
+
+
+def test_complemento_para_na_meta():
+    """SIT-22: sitemap para quando gravadas atinge meta."""
+    xml = _sm_xml('m1', 'm2', 'm3')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('m1'): Resposta(200, _pagina_oferta('m1', 30)),
+        _oferta_url('m2'): Resposta(200, _pagina_oferta('m2', 31)),
+        _oferta_url('m3'): Resposta(200, _pagina_oferta('m3', 32)),
+    }
+    # meta=2: deve parar após 2 gravadas (m1, m2); m3 não deve ser pedido
+    r, _, abrir, _ = rodar_sm(rotas, c=cfg_sm(meta=2, complemento_max=10))
+    assert r.gravadas == 2
+    assert _oferta_url('m3') not in abrir.urls

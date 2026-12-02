@@ -37,7 +37,8 @@ def cfg(sites=('PELANDO',), por_menu=5, teto=30, menus=None):
     for k in c['sites']:
         c['sites'][k]['habilitado'] = k in sites
         c['sites'][k]['menus'] = (menus or {}).get(k, padrao[k])
-        c['sites'][k]['teto'] = None  # sem teto por site; BSV-70 testa via cfg customizado
+        c['sites'][k]['teto'] = None     # sem teto por site; BSV-70 testa via cfg customizado
+        c['sites'][k]['sitemap'] = None  # sitemap desabilitado no helper base; BSV-71 testa via cfg customizado
     # sem limites BSV-70 no helper base (testa comportamento de hoje)
     c['sites']['PROMOBIT']['redirect_max'] = 10000
     c['sites']['PROMOBIT']['intervalo_redirect_s'] = 0
