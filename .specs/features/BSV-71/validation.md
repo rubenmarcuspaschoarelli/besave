@@ -2,8 +2,20 @@
 
 **Result:** PASS
 **Verificado por:** Verifier (sub-agente independente — autor ≠ verificador)
-**Diff range:** `a9778c1..ae3646d`
+**Diff range:** `a9778c1..ce7b0cf`
 **Data:** 2026-12-02
+
+## Correções pós-revisão arquiteto (commit `ce7b0cf`)
+
+1. `from tests.test_web_sitemap import ...` → funções `sm_xml`, `oferta_url_pelando`,
+   `pagina_sitemap_pelando` movidas para `web_falso.py`; `test_web_meta.py` importa
+   de `web_falso` (elimina o ModuleNotFoundError no CI).
+2. `pelando_pagina.html` refazer a partir da página real: cada campo como `[0, valor]`
+   (serialização Astro preservada); `author`, `redirectUrl` removidos.
+3. `pechinchou_pagina.html` e `pechinchou_loja_amazon.html` refazer a partir do
+   `__NEXT_DATA__` original; apenas campos desnecessários removidos sem re-serializar.
+
+Gate local após `ce7b0cf`: `ruff` 0 erros; `pytest -q` 1169 passed, 136 skipped.
 
 ---
 
