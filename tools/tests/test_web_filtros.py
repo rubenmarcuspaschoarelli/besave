@@ -37,7 +37,8 @@ def cfg(sites=('PELANDO',), por_menu=5, teto=30, menus=None):
     for k in c['sites']:
         c['sites'][k]['habilitado'] = k in sites
         c['sites'][k]['menus'] = (menus or {}).get(k, padrao[k])
-        c['sites'][k]['teto'] = None  # sem teto por site; BSV-70 testa via cfg customizado
+        c['sites'][k]['teto'] = None     # sem teto por site; BSV-70 testa via cfg customizado
+        c['sites'][k]['sitemap'] = None  # sitemap desabilitado no helper base; BSV-71 testa via cfg customizado
     # sem limites BSV-70 no helper base (testa comportamento de hoje)
     c['sites']['PROMOBIT']['redirect_max'] = 10000
     c['sites']['PROMOBIT']['intervalo_redirect_s'] = 0
@@ -261,7 +262,7 @@ def test_ml_social_por_encurtador_e_por_redirect_descarta_e_entra_no_estado_loca
     res, rodada, _, banco = rodar(rotas, cfg(('PROMOBIT', 'PECHINCHOU')))
     assert banco.gravadas == []
     assert _descartes(res) == {'ml_social': 2}
-    assert sorted(rodada.novas_vistas) == ['PECHINCHOU:1:produto-1', 'PROMOBIT:2']
+    assert sorted(rodada.novas_vistas) == ['PECHINCHOU:1:produto-1', 'PECHINCHOU:slug:produto-1', 'PROMOBIT:2']
 
 
 def test_a_co_do_pelando_resolvido_e_gravado_limpo():
@@ -270,3 +271,48 @@ def test_a_co_do_pelando_resolvido_e_gravado_limpo():
     _res, _, abrir, banco = rodar(rotas)
     assert [g['url'] for g in banco.gravadas] == ['https://www.amazon.com.br/dp/B0ACO00001']
     assert abrir.urls == [PEL, 'https://a.co/d/abc123']
+
+
+# -- BSV-71 T3: slug no estado local -----------------------------------------------------------------------
+
+def test_slug_gravado_em_novas_vistas_junto_com_chave_local():
+    """EST-01: novas_vistas inclui chave_slug (além de chave_local) quando motivo é PERMANENTE."""
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo_pechinchou(1)]))}
+    _, rodada, _, _ = rodar(rotas, cfg(('PECHINCHOU',)))
+    assert 'PECHINCHOU:1:produto-1' in rodada.novas_vistas
+    assert 'PECHINCHOU:slug:produto-1' in rodada.novas_vistas
+
+
+def test_vista_local_nao_chama_location_em_encurtador():
+    """EST-02: chave_local em vistas short-circuits antes de eh_encurtador (sem chamada a location)."""
+    promo = promo_pechinchou(1, url='https://meli.la/abc')
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo]))}
+    res, _, abrir, _ = rodar(rotas, cfg(('PECHINCHOU',)),
+                             vistas={'PECHINCHOU:1:produto-1': iso(-60)})
+    assert _descartes(res) == {'vista_local': 1}
+    assert len(abrir.pedidos) == 1  # só PEC, sem chamada a location para meli.la
+
+
+def test_vista_por_slug_pechinchou():
+    """EST-03: slug em vistas → vista_local para Pechinchou mesmo sem chave_local."""
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo_pechinchou(99)]))}
+    res, _, _, _ = rodar(rotas, cfg(('PECHINCHOU',)),
+                         vistas={'PECHINCHOU:slug:produto-99': iso(-60)})
+    assert _descartes(res) == {'vista_local': 1}
+
+
+def test_vista_por_slug_pelando():
+    """EST-03: slug em vistas → vista_local para Pelando."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(1, slug='fone-ouvido')]))}
+    res, _, _, _ = rodar(rotas, vistas={'PELANDO:slug:fone-ouvido': iso(-60)})
+    assert _descartes(res) == {'vista_local': 1}
+
+
+def test_promobit_sem_chave_slug_em_novas_vistas():
+    """EST-04: PROMOBIT não salva chave de slug em novas_vistas."""
+    rotas = {PRO: Resposta(200, pagina_promobit([oferta_promobit(2)])),
+             'https://www.promobit.com.br/Redirect/to/2/': Resposta(200, redirect_promobit(
+                 'https://www.amazon.com.br/dp/B0PROM0002?tag=promobit-d-20'))}
+    _, rodada, _, _ = rodar(rotas, cfg(('PROMOBIT',)))
+    assert 'PROMOBIT:2' in rodada.novas_vistas
+    assert not any('slug' in k for k in rodada.novas_vistas)

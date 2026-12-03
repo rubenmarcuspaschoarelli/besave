@@ -16,17 +16,28 @@
   },
   "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   "pausa_s": [3, 6],
-  "por_menu": 5,
-  "teto_rodada": 30,
+  "por_menu": 10,
+  "teto_rodada": 70,
   "idade_max_horas": 24,
   "pausa_bloqueio_horas": 12,
   "sites": {
     "PELANDO": {
       "habilitado": true,
+      "teto": 30,
+      "meta": 20,
+      "complemento_max": 60,
+      "sitemap": "https://www.pelando.com.br/sitemaps/promotions_recent.xml",
       "menus": [
         "https://www.pelando.com.br/recentes",
         "https://www.pelando.com.br/mais-baratos",
-        "https://www.pelando.com.br/mais-quentes"
+        "https://www.pelando.com.br/mais-quentes",
+        "https://www.pelando.com.br/c/para-elas",
+        "https://www.pelando.com.br/c/para-minha-familia",
+        "https://www.pelando.com.br/c/para-meu-lar",
+        "https://www.pelando.com.br/c/cultura",
+        "https://www.pelando.com.br/c/tech-lover",
+        "https://www.pelando.com.br/c/esporte-e-vida",
+        "https://www.pelando.com.br/c/para-eles"
       ]
     },
     "PROMOBIT": {
@@ -43,12 +54,16 @@
     },
     "PECHINCHOU": {
       "habilitado": true,
+      "teto": 30,
+      "meta": 20,
+      "complemento_max": 60,
+      "sitemap": "https://pechinchou.com.br/sitemap/last-offers.xml",
       "menus": [
         "https://pechinchou.com.br/recentes",
         "https://pechinchou.com.br/destaques",
         "https://pechinchou.com.br/menor-preco",
-        "https://pechinchou.com.br/mais-pontuados",
-        "https://pechinchou.com.br/pechinchas"
+        "https://pechinchou.com.br/pechinchas",
+        "https://pechinchou.com.br/lojas/amazon"
       ]
     }
   }
