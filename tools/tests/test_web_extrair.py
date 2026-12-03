@@ -1,12 +1,26 @@
-"""BSV-66 Saída 2: extração das fixtures reais e erro de estrutura."""
+"""BSV-66/BSV-71 Saída 2: extração das fixtures reais e erro de estrutura."""
 
 from decimal import Decimal
 
 import pytest
-from web_falso import fixture, pagina_pechinchou, pagina_pelando, pagina_promobit
+from web_falso import (
+    _astro,
+    deal_pelando,
+    fixture,
+    pagina_pechinchou,
+    pagina_pechinchou_loja,
+    pagina_pechinchou_promo,
+    pagina_pelando,
+    pagina_pelando_deal,
+    pagina_promobit,
+    promo_pechinchou,
+)
 from webapoio.extrair import (
+    EXTRATORES_PAGINA,
     extrair_pechinchou,
+    extrair_pechinchou_pagina,
     extrair_pelando,
+    extrair_pelando_pagina,
     extrair_promobit,
     url_redirect_promobit,
 )
@@ -207,3 +221,132 @@ def test_preco_de_igual_ao_por_vira_none():
     assert extrair_promobit(pagina_promobit([pro])).ofertas[0].preco_de is None
     assert extrair_promobit(pagina_promobit([dict(pro, offerOldPrice=10.01)])).ofertas[0].preco_de == \
         Decimal('10.01')
+
+
+# -- BSV-71: novos extratores -------------------------------------------------------------------------
+
+def test_pelando_slug_extraido_do_item():
+    """EXT-01 / slug do item (não do store) fica em Oferta.slug."""
+    d = deal_pelando(1, slug='fone-samsung-galaxy-buds')
+    extr = extrair_pelando(pagina_pelando([d]))
+    assert extr.ofertas[0].slug == 'fone-samsung-galaxy-buds'
+
+
+def test_pelando_sem_slug_fica_vazio():
+    """EXT-01 variante: item sem slug → Oferta.slug == ''."""
+    d = deal_pelando(2)
+    d.pop('slug', None)
+    extr = extrair_pelando(pagina_pelando([d]))
+    assert extr.ofertas[0].slug == ''
+
+
+def test_pechinchou_products_results_e_aceito():
+    """EXT-01: extrair_pechinchou aceita products.results (página de loja)."""
+    p1 = promo_pechinchou(201, url='https://www.amazon.com.br/dp/B0C5J9NLMD?tag=parceiropechi-20')
+    p2 = promo_pechinchou(202, url='https://www.amazon.com.br/dp/B08L93ZXBT?tag=parceiropechi-20',
+                          cupons=['MOUSE10'])
+    extr = extrair_pechinchou(pagina_pechinchou_loja([p1, p2]))
+    assert extr.erro is None
+    assert len(extr.ofertas) == 2
+    assert extr.ofertas[0].id_origem == '201:produto-201'
+    assert extr.ofertas[1].cupons == ['MOUSE10']
+
+
+def test_pechinchou_loja_amazon_fixture():
+    """EXT-01: fixture real de /lojas/amazon com products.results."""
+    extr = extrair_pechinchou(fixture('pechinchou_loja_amazon.html'))
+    assert extr.erro is None
+    assert len(extr.ofertas) == 3
+    assert extr.ofertas[0].id_origem == '137617:aditivo-para-radiador-concentrado-2755-1l-luxcar'
+    assert extr.ofertas[0].preco_por == Decimal('10.90')
+
+
+def test_pelando_pagina_extrai_oferta_correta():
+    """EXT-02: extrair_pelando_pagina retorna 1 oferta com campos corretos."""
+    d = deal_pelando(999, url='https://www.amazon.com.br/dp/B09B8V1LZ3?tag=terceiro-20', preco=189.90)
+    d['slug'] = 'echo-dot-5'
+    extr = extrair_pelando_pagina(pagina_pelando_deal(d))
+    assert extr.erro is None
+    assert len(extr.ofertas) == 1
+    of = extr.ofertas[0]
+    assert of.id_origem == 'p999'
+    assert of.preco_por == Decimal('189.90')
+    assert of.url == 'https://www.amazon.com.br/dp/B09B8V1LZ3?tag=terceiro-20'
+    assert of.slug == 'echo-dot-5'
+
+
+def test_pelando_pagina_fixture_real():
+    """EXT-02: fixture pelando_pagina.html funciona."""
+    extr = extrair_pelando_pagina(fixture('pelando_pagina.html'))
+    assert extr.erro is None
+    assert extr.ofertas[0].slug == 'kit-4-body-splash-feminino-inspiracao-oriental-498d'
+    assert extr.ofertas[0].preco_por == Decimal('46.00')
+
+
+def test_pechinchou_pagina_extrai_oferta_correta():
+    """EXT-03: extrair_pechinchou_pagina retorna 1 oferta com campos corretos."""
+    p = promo_pechinchou(33300, url='https://www.amazon.com.br/dp/B088C4QZV2?tag=parceiropechi-20',
+                         preco='23.97', antigo='29.90')
+    p['slug'] = 'lampada-inteligente-10w'
+    extr = extrair_pechinchou_pagina(pagina_pechinchou_promo(p))
+    assert extr.erro is None
+    assert len(extr.ofertas) == 1
+    of = extr.ofertas[0]
+    assert of.id_origem == '33300:lampada-inteligente-10w'
+    assert of.preco_por == Decimal('23.97')
+    assert of.preco_de == Decimal('29.90')
+
+
+def test_pechinchou_pagina_fixture_real():
+    """EXT-03: fixture pechinchou_pagina.html funciona."""
+    extr = extrair_pechinchou_pagina(fixture('pechinchou_pagina.html'))
+    assert extr.erro is None
+    assert extr.ofertas[0].preco_por == Decimal('165.57')
+
+
+@pytest.mark.parametrize('extrator,pagina', [
+    (extrair_pelando_pagina, '<html><body>sem ilha</body></html>'),
+    (extrair_pelando_pagina, '<html><astro-island props="{&quot;outra&quot;:[0,1]}"></astro-island></html>'),
+    (extrair_pelando_pagina, ''),
+    (extrair_pechinchou_pagina, '<html></html>'),
+    (extrair_pechinchou_pagina, '<script id="__NEXT_DATA__">{"props":{"pageProps":{}}}</script>'),
+    (extrair_pechinchou_pagina, None),
+])
+def test_pagina_sem_dado_vira_erro_sem_excecao(extrator, pagina):
+    """EXT-04: página sem o dado → Extracao(erro=…) sem exceção."""
+    extr = extrator(pagina)
+    assert extr.erro
+    assert extr.ofertas == []
+
+
+def test_extratores_pagina_dicionario_completo():
+    """EXTRATORES_PAGINA tem Pelando e Pechinchou mas não Promobit."""
+    from webapoio.oferta import PECHINCHOU, PELANDO, PROMOBIT
+    assert PELANDO in EXTRATORES_PAGINA
+    assert PECHINCHOU in EXTRATORES_PAGINA
+    assert PROMOBIT not in EXTRATORES_PAGINA
+
+
+def test_pelando_pagina_duas_ilhas_escolhe_a_com_deal():
+    """M-EXT-2: com 2 ilhas Astro na página, extrator escolhe a que tem prop `deal`."""
+    import html as _html
+    import json as _json
+    # ilha 1: tem initialDeals (não `deal`) — deve ser ignorada
+    props_lista = {'initialDeals': _astro([deal_pelando(99)]), 'initialPageInfo': [0, {}]}
+    # ilha 2: tem deal — deve ser escolhida
+    d = deal_pelando(1, slug='fone-tudo-certo')
+    props_deal = {'deal': _astro(d), 'initialMetaInfo': [0, {}]}
+    pagina = ('<html><body>'
+              '<astro-island uid="Z1" props="'
+              + _html.escape(_json.dumps(props_lista), quote=True)
+              + '"></astro-island>'
+              '<astro-island uid="Z2" props="'
+              + _html.escape(_json.dumps(props_deal), quote=True)
+              + '"></astro-island>'
+              '</body></html>')
+    from webapoio.extrair import extrair_pelando_pagina
+    extr = extrair_pelando_pagina(pagina)
+    assert extr.erro is None
+    assert len(extr.ofertas) == 1
+    assert extr.ofertas[0].id_origem == 'p1'
+    assert extr.ofertas[0].slug == 'fone-tudo-certo'

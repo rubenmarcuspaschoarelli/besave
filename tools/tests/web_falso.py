@@ -66,8 +66,25 @@ def redirect_promobit(url):
             f'<p>Se isso não ocorrer, <a href="{url}">clique aqui.</a></p></html>')
 
 
+def pagina_pelando_deal(deal):
+    """Página individual do Pelando (ilha Astro com prop `deal`)."""
+    props = {'deal': _astro(deal), 'initialMetaInfo': [0, {}]}
+    return ('<html><body><astro-island uid="Z2" props="'
+            + html.escape(json.dumps(props), quote=True) + '"></astro-island></body></html>')
+
+
 def pagina_pechinchou(promos):
     return _next({'props': {'pageProps': {'promos': {'results': promos}}}})
+
+
+def pagina_pechinchou_loja(products):
+    """Página de loja do Pechinchou (/lojas/amazon) com `products.results`."""
+    return _next({'props': {'pageProps': {'products': {'results': products}}}})
+
+
+def pagina_pechinchou_promo(promo):
+    """Página individual do Pechinchou (__NEXT_DATA__.props.pageProps.promo)."""
+    return _next({'props': {'pageProps': {'promo': promo}}})
 
 
 def promo_pechinchou(n, url=None, preco='15.00', antigo='20.00', status='ACTIVE', criada=None,
@@ -145,3 +162,26 @@ class Avisos:
 
     def avisar(self, texto):
         self.textos.append(texto)
+
+
+# -- helpers para testes de sitemap (BSV-71) -----------------------------------------------------------
+
+def sm_xml(*slugs, base='https://www.pelando.com.br/d/'):
+    """Monta XML de sitemap mínimo com as URLs dadas."""
+    urls = '\n'.join(
+        f'  <url><loc>{base}{s}</loc>'
+        f'<lastmod>2026-11-25T20:00:00Z</lastmod></url>'
+        for s in slugs
+    )
+    return (f'<?xml version="1.0"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f'\n{urls}\n</urlset>')
+
+
+def oferta_url_pelando(slug):
+    """URL canônica de uma oferta do Pelando (/d/<slug>)."""
+    return f'https://www.pelando.com.br/d/{slug}'
+
+
+def pagina_sitemap_pelando(slug, n, **extra):
+    """Página individual do Pelando com um deal cujo slug é `slug`."""
+    return pagina_pelando_deal(deal_pelando(n, slug=slug, **extra))

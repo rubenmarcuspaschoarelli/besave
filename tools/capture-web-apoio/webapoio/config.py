@@ -20,29 +20,46 @@ PADROES = {
     'alerta': {},
     'user_agent': UA_PADRAO,
     'pausa_s': [3, 6],
-    'por_menu': 5,
-    'teto_rodada': 30,
+    'por_menu': 10,
+    'teto_rodada': 70,
     'idade_max_horas': 24,
     'pausa_bloqueio_horas': 12,
     'sites': {
-        PELANDO: {'habilitado': True, 'teto': None, 'menus': [
-            'https://www.pelando.com.br/recentes',
-            'https://www.pelando.com.br/mais-baratos',
-            'https://www.pelando.com.br/mais-quentes',
-        ]},
+        PELANDO: {
+            'habilitado': True, 'teto': 30,
+            'meta': 20, 'complemento_max': 60,
+            'sitemap': 'https://www.pelando.com.br/sitemaps/promotions_recent.xml',
+            'menus': [
+                'https://www.pelando.com.br/recentes',
+                'https://www.pelando.com.br/mais-baratos',
+                'https://www.pelando.com.br/mais-quentes',
+                'https://www.pelando.com.br/c/para-elas',
+                'https://www.pelando.com.br/c/para-minha-familia',
+                'https://www.pelando.com.br/c/para-meu-lar',
+                'https://www.pelando.com.br/c/cultura',
+                'https://www.pelando.com.br/c/tech-lover',
+                'https://www.pelando.com.br/c/esporte-e-vida',
+                'https://www.pelando.com.br/c/para-eles',
+            ],
+        },
         PROMOBIT: {'habilitado': True, 'teto': 4, 'intervalo_redirect_s': 60, 'redirect_max': 6, 'menus': [
             'https://www.promobit.com.br/',
             'https://www.promobit.com.br/promocoes/recentes/',
             'https://www.promobit.com.br/promocoes/em-alta/',
             'https://www.promobit.com.br/promocoes/menor-preco/',
         ]},
-        PECHINCHOU: {'habilitado': True, 'teto': None, 'menus': [
-            'https://pechinchou.com.br/recentes',
-            'https://pechinchou.com.br/destaques',
-            'https://pechinchou.com.br/menor-preco',
-            'https://pechinchou.com.br/mais-pontuados',
-            'https://pechinchou.com.br/pechinchas',
-        ]},
+        PECHINCHOU: {
+            'habilitado': True, 'teto': 30,
+            'meta': 20, 'complemento_max': 60,
+            'sitemap': 'https://pechinchou.com.br/sitemap/last-offers.xml',
+            'menus': [
+                'https://pechinchou.com.br/recentes',
+                'https://pechinchou.com.br/destaques',
+                'https://pechinchou.com.br/menor-preco',
+                'https://pechinchou.com.br/pechinchas',
+                'https://pechinchou.com.br/lojas/amazon',
+            ],
+        },
     },
 }
 
@@ -115,6 +132,25 @@ def _sites(bruto):
                         sites[chave][campo] = v
                     else:
                         log.warning('config: sites.%s.%s invalido; usando o padrao', chave, campo)
+        if chave != PROMOBIT:
+            if 'meta' in s:
+                v = s['meta']
+                if v is None or _inteiro_positivo(v):
+                    sites[chave]['meta'] = v
+                else:
+                    log.warning('config: sites.%s.meta invalido; usando o padrao', chave)
+            if 'complemento_max' in s:
+                v = s['complemento_max']
+                if _inteiro_positivo(v):
+                    sites[chave]['complemento_max'] = v
+                else:
+                    log.warning('config: sites.%s.complemento_max invalido; usando o padrao', chave)
+            if 'sitemap' in s:
+                v = s['sitemap']
+                if v is None or (isinstance(v, str) and menu_permitido(chave, v)):
+                    sites[chave]['sitemap'] = v
+                else:
+                    log.warning('config: sites.%s.sitemap invalido; usando o padrao', chave)
         if 'menus' not in s:
             continue
         menus = s['menus']
