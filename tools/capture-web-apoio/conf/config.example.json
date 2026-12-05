@@ -7,7 +7,9 @@
     "usuario": "BESAVE_WEB",
     "senha": "",
     "wallet_senha": "",
-    "_obs": "Autonomous Database (AD-100): modo thin, sem Instant Client. config_dir = pasta do wallet (tnsnames.ora, ewallet.pem); dsn = alias do tnsnames.ora. wallet_senha = senha do wallet escolhida no download (vazio se o ewallet.pem nao tiver senha). Senha do usuario de preferencia na variavel BESAVE_WEB_SENHA (vence a do arquivo). Alternativa thick: ver README."
+    "call_timeout_s": 30,
+    "conectar_timeout_s": 20,
+    "_obs": "Autonomous Database (AD-100): modo thin, sem Instant Client. config_dir = pasta do wallet (tnsnames.ora, ewallet.pem); dsn = alias do tnsnames.ora. wallet_senha = senha do wallet escolhida no download (vazio se o ewallet.pem nao tiver senha). Senha do usuario de preferencia na variavel BESAVE_WEB_SENHA (vence a do arquivo). Alternativa thick: ver README. call_timeout_s = timeout de cada chamada Oracle (ms); conectar_timeout_s = timeout de conexao (thin); em thick ver README."
   },
   "alerta": {
     "telegram_token": "",
@@ -20,6 +22,9 @@
   "teto_rodada": 70,
   "idade_max_horas": 24,
   "pausa_bloqueio_horas": 12,
+  "prazo_rodada_min": 25,
+  "http_total_s": 60,
+  "log_debug": false,
   "sites": {
     "PELANDO": {
       "habilitado": true,
