@@ -118,6 +118,48 @@ esgotar `complemento_max` páginas (padrão 60). Uma página por turno, em rodí
   próximos 7 dias).
 - 403/429: mesmo comportamento dos menus — pausa automática (`pausa_bloqueio_horas`, padrão 12 h).
 
+## Limites e prazo (BSV-72)
+
+Quatro limites protegem cada rodada contra travadas:
+
+| chave | padrão | o que limita |
+|---|---|---|
+| `prazo_rodada_min` | 25 min | prazo total da rodada; encerra normalmente antes do limite do agendador (30 min) |
+| `http_total_s` | 60 s | prazo total de cada requisição HTTP, além do `timeout` por operação de socket |
+| `db.call_timeout_s` | 30 s | timeout de cada chamada ao Oracle (`Connection.call_timeout`) |
+| `db.conectar_timeout_s` | 20 s | timeout de abertura da conexão; em modo **thick** não tem efeito no código — configure via `SQLNET.OUTBOUND_CONNECT_TIMEOUT = 20` no `sqlnet.ora` do wallet |
+
+Validação cruzada: se `prazo_rodada_min + http_total_s/60 >= 30`, ambas caem no padrão com WARN.
+
+**Fim pelo prazo:** quando `prazo_rodada_min` é atingido, a rodada para de pedir e de gravar; resumo,
+`[meta]`, `vistas.json` e `pausas.json` são gravados normalmente. As ofertas lidas e não avaliadas
+entram em `nao_avaliadas`. Mensagem enviada ao Telegram (texto exato, N = gravadas na rodada):
+
+```
+Captura web: rodada parou no prazo de 25 min (último passo: http pelando /recentes). Gravadas N oferta(s).
+```
+
+**Rodada interrompida por fora:** o arquivo `estado/rodada.em_curso` é criado no início de cada rodada
+(não-simular) e apagado no fim normal, inclusive no fim pelo prazo e no `BancoFora`. Se a próxima rodada
+encontrar o arquivo, a anterior foi encerrada por fora (tarefa do agendador morta, queda de energia) e
+envia ao Telegram:
+
+```
+Captura web: a rodada de 04/12 17:00 não terminou (último passo às 17:02:11: http pelando /recentes).
+```
+
+Arquivo ilegível → texto com `último passo desconhecido`. **Não apague `rodada.em_curso` manualmente
+com uma rodada em curso:** sem ele, uma travada não mostrará o último passo.
+
+**Descarte `banco_timeout`:** estouro do `call_timeout` em `gravar` não repete o INSERT. A oferta
+sai como `banco_timeout` (não-permanente: não grava em `estado/vistas.json`). Se o COMMIT já tinha
+acontecido, a próxima rodada descarta como `vista_fila` ou `vista_oferta`. Dois `banco_timeout`
+seguidos → `BancoFora`.
+
+**`log_debug: true`** em `config.json` escreve uma linha `DEBUG` antes de cada requisição e chamada
+ao banco, com tipo, site e rótulo (`http pelando /recentes`, `banco pelando /recentes`). Use ao
+investigar uma travada; não deixe ligado em produção.
+
 ## Como ler o log
 
 `log\captura_web.log` (rotação diária, 14 dias). No fim de cada rodada, uma linha por site e menu:
@@ -156,6 +198,7 @@ O segundo número é `redirect_max` configurado. Quando chega a `(6/6)`, o Promo
 | `sem_url`, `encurtador_nao_resolvido` | redirect do Promobit sem link; encurtador sem `Location` em 3 saltos |
 | `vista_local`, `vista_rodada`, `vista_fila`, `vista_oferta`, `mesmo_titulo` | já vista (os 4 casos) |
 | `sem_preco` | preço ausente ou zero |
+| `banco_timeout` | estouro do `call_timeout` ao gravar; não-permanente (a próxima rodada pode detectar como `vista_fila`/`vista_oferta` se o COMMIT tinha acontecido); dois seguidos → `BancoFora` |
 | `erro_banco`, `erro_insert` | erro do banco que não é de conexão; a oferta é tentada na próxima rodada |
 
 ## Avisos no Telegram (uma mensagem por rodada, só com problema)
@@ -167,5 +210,8 @@ O segundo número é `redirect_max` configurado. Quando chega a `(6/6)`, o Promo
 | `<site> bloqueado (HTTP 403/429)` | O site recusou o IP. O programa pausa automaticamente por `pausa_bloqueio_horas` (padrão 12 h). Para reativar antes: edite ou apague `estado/pausas.json`. Se bloquear com frequência, aumente `intervalo_redirect_s` ou reduza `redirect_max` no config (Promobit), ou desligue o site (`sites.<SITE>.habilitado: false`). |
 | `<site> sem resposta` | Timeout ou erro 5xx duas vezes. Se repetir, confira a internet do PC e o site no navegador. |
 | `banco fora do ar; gravadas N oferta(s) antes da falha` | Confira wallet, senha e rede. As já gravadas ficam; a próxima rodada tenta de novo. |
+
+| `Captura web: rodada parou no prazo de N min (último passo: <passo>). Gravadas N oferta(s).` | Prazo atingido; rodada encerrada normalmente. Para investigar, ligue `log_debug: true` no `config.json`. |
+| `Captura web: a rodada de <dd/mm hh:mm> não terminou (último passo às <hh:mm:ss>: <passo>).` | A rodada anterior foi encerrada por fora. Confira o log. `estado/rodada.em_curso` foi criado pela nova rodada. |
 
 Site que leu tudo e não achou oferta válida não gera aviso (só log).
