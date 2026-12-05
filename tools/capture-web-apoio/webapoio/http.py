@@ -1,7 +1,8 @@
 """Requisições aos sites (BSV-66, Saída 1): só urllib, sem cookies, sem compressão, com pausa.
 
-`abrir(req, timeout, seguir) -> (status, headers, corpo)` é a costura dos testes; o padrão usa urllib e,
+`abrir(req, timeout, seguir, deadline) -> (status, headers, corpo)` é a costura dos testes; o padrão usa urllib e,
 com `seguir=False`, não segue redirect (devolve o 3xx com o `Location`).
+BSV-72: `deadline` limita o tempo total da requisição; corpo lido em blocos para respeitar o prazo.
 """
 
 import logging
@@ -13,7 +14,9 @@ import urllib.request
 log = logging.getLogger('captura_web')
 
 TIMEOUT_S = 20
+HTTP_TOTAL_S = 60
 REDIRECTS = (301, 302, 303, 307, 308)
+_BLOCO = 8192  # bytes por leitura do corpo
 
 
 class ErroHttp(Exception):
@@ -37,11 +40,19 @@ class _SemRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def abrir_urllib(req, timeout, seguir):
+def abrir_urllib(req, timeout, seguir, deadline=None):
     opener = urllib.request.build_opener() if seguir else urllib.request.build_opener(_SemRedirect())
     try:
         with opener.open(req, timeout=timeout) as r:
-            return r.status, r.headers, r.read()
+            partes = []
+            while True:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise TimeoutError('http_total_s excedido')
+                bloco = r.read(_BLOCO)
+                if not bloco:
+                    break
+                partes.append(bloco)
+            return r.status, r.headers, b''.join(partes)
     except urllib.error.HTTPError as e:
         try:
             corpo = e.read()
@@ -52,21 +63,23 @@ def abrir_urllib(req, timeout, seguir):
 
 class Http:
     def __init__(self, user_agent, pausa=(3, 6), abrir=None, dormir=time.sleep, sortear=random.uniform,
-                 timeout=TIMEOUT_S):
+                 timeout=TIMEOUT_S, http_total_s=HTTP_TOTAL_S):
         self.user_agent = user_agent
         self.pausa = pausa
         self.abrir = abrir or abrir_urllib
         self.dormir = dormir
         self.sortear = sortear
         self.timeout = timeout
+        self.http_total_s = http_total_s
         self.requisicoes = 0
 
     def _uma(self, url, seguir):
         if self.requisicoes:
             self.dormir(self.sortear(*self.pausa))
         self.requisicoes += 1
+        deadline = time.monotonic() + self.http_total_s
         req = urllib.request.Request(url, headers={'User-Agent': self.user_agent, 'Accept-Language': 'pt-BR'})
-        return self.abrir(req, self.timeout, seguir)
+        return self.abrir(req, self.timeout, seguir, deadline)
 
     def _pedir(self, url, seguir):
         motivo = ''
