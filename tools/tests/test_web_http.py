@@ -133,23 +133,23 @@ class AbrirLento:
 
 def test_corpo_rapido_retornado_inteiro():
     """Requisição dentro do prazo → retorna o corpo completo."""
-    h, abrir, _ = _http({'https://x.com.br/a': Resposta(200, 'tudo ok')}, http_total_s=60)
+    h, _abrir, _ = _http({'https://x.com.br/a': Resposta(200, 'tudo ok')}, http_total_s=60)
     assert h.get('https://x.com.br/a') == 'tudo ok'
 
 
 def test_corpo_lento_alem_do_prazo_sem_resposta():
     """Corpo que demora mais que http_total_s → SemResposta após uma repetição."""
     dormidos = []
-    lento = AbrirLento(demora_s=0, dormir=lambda s: None)  # demora simulada pelo deadline já passado
 
     class AbrirDeadlineForcado:
-        """Simula deadline já expirado ao ser chamado."""
+        """Simula deadline expirado: só levanta TimeoutError quando deadline não é None."""
         def __init__(self):
             self.chamadas = 0
 
         def __call__(self, req, timeout, seguir, deadline=None):
             self.chamadas += 1
-            # simula que o prazo passou antes desta chamada
+            if deadline is None:
+                return 200, {}, b'ok'
             raise TimeoutError('http_total_s excedido (simul)')
 
     abrir = AbrirDeadlineForcado()
@@ -161,12 +161,12 @@ def test_corpo_lento_alem_do_prazo_sem_resposta():
 
 def test_abrir_urllib_lento_levanta_timeout_quando_deadline_passou():
     """abrir_urllib: leitura em blocos levanta TimeoutError quando deadline já passou."""
-    import io
     import urllib.request
 
     class FakeResponse:
         status = 200
-        headers = {}
+
+        def __init__(self): self.headers = {}
 
         def __enter__(self): return self
         def __exit__(self, *a): pass
@@ -183,20 +183,21 @@ def test_abrir_urllib_lento_levanta_timeout_quando_deadline_passou():
         def open(self, req, timeout):
             return FakeResponse()
 
-    import unittest.mock as mock
-    with mock.patch('urllib.request.build_opener', return_value=FakeOpener()):
-        with pytest.raises(TimeoutError):
-            mod.abrir_urllib(req, 20, True, deadline=deadline_passado)
+    from unittest import mock
+    with mock.patch('urllib.request.build_opener', return_value=FakeOpener()), \
+            pytest.raises(TimeoutError):
+        mod.abrir_urllib(req, 20, True, deadline=deadline_passado)
 
 
 def test_deadline_passado_ao_abrir_urllib_sem_leitura():
     """Deadline passado antes de ler o corpo → levanta TimeoutError no primeiro bloco."""
-    import unittest.mock as mock
     import urllib.request
+    from unittest import mock
 
     class SlowResponse:
         status = 200
-        headers = {}
+
+        def __init__(self): self.headers: dict = {}
 
         def __enter__(self): return self
         def __exit__(self, *a): pass

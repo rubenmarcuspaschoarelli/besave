@@ -121,7 +121,6 @@ def mensagem(resultado):
         return f'Captura web: banco fora do ar; gravadas {n} oferta(s) antes da falha.'
     partes_prazo = []
     if resultado.prazo_atingido:
-        prazo_min = getattr(resultado, '_prazo_min', 25)
         passo = resultado.ultimo_passo or 'desconhecido'
         partes_prazo.append(
             f'Captura web: rodada parou no prazo de {resultado.prazo_min} min (último passo: {passo}). '

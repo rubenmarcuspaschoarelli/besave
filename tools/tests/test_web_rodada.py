@@ -802,7 +802,7 @@ def test_prazo_antes_de_completar_para_rodada():
 
     c = _cfg_prazo(prazo_min=25, sites=('PELANDO',), por_menu=5, teto=30)
     rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(5)]))}
-    res, r, abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
+    res, _r, _abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
 
     assert res.prazo_atingido
     # nenhuma gravação — o prazo passou antes de processar qualquer oferta
@@ -834,13 +834,43 @@ def test_prazo_no_limite_segue():
 
 def test_prazo_mensagem_texto_exato():
     """Mensagem de prazo tem o texto exato da Saída 3."""
-    from datetime import UTC, datetime
     from webapoio.rodada import Resultado
 
     res = Resultado(gravadas=4, prazo_atingido=True, ultimo_passo='http pelando /recentes', prazo_min=2)
     msg = mensagem(res)
     assert msg == ('Captura web: rodada parou no prazo de 2 min '
                    '(último passo: http pelando /recentes). Gravadas 4 oferta(s).')
+
+
+def test_prazo_exato_na_fronteira_para_rodada():
+    """agora() == prazo_dt exato → round para (>= não >)."""
+    from datetime import UTC, datetime
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=25)
+    # tick[0]=init; tick[1]=prazo_dt (outer while) → >= dispara, > não dispararia
+    tempos = [agora_base, prazo_dt] + [prazo_dt] * 50
+    c = _cfg_prazo(prazo_min=25, sites=('PELANDO',), por_menu=5, teto=30)
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(5)]))}
+    res, _r, _abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
+    assert res.prazo_atingido
+    assert banco.gravadas == []
+
+
+def test_prazo_dentro_do_turno_para_segunda_oferta():
+    """Prazo fire dentro do while de _turno, entre a 1ª e a 2ª oferta → 2ª não processada."""
+    from datetime import UTC, datetime
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=25)
+    # tick[0]=init; tick[1-5]=checks antes de gravar oferta 0; tick[6+]=prazo no while (antes de oferta 1)
+    tempos = (
+        [agora_base] +
+        [agora_base + timedelta(minutes=1)] * 5 +
+        [prazo_dt] * 50
+    )
+    c = _cfg_prazo(prazo_min=25, sites=('PELANDO',), por_menu=5, teto=30)
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(5)]))}
+    _res, _r, _abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
+    assert len(banco.gravadas) == 1
 
 
 def test_banco_timeout_reset_apos_sucesso():
@@ -957,6 +987,31 @@ def test_cli_em_curso_criado_e_apagado(tmp_path):
     _codigo, _avisos, base = _cli_em_curso(tmp_path, [], rotas)
     # após a rodada o arquivo não existe (foi apagado)
     assert not (base / 'estado' / 'rodada.em_curso').exists()
+
+
+def test_cli_em_curso_apagado_no_fim_pelo_prazo(tmp_path):
+    """em_curso é apagado mesmo quando a rodada termina pelo prazo."""
+    from datetime import UTC, datetime
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=1)
+    # tick[0]=agora_atual; tick[1]=agora_brt p/ criar_em_curso; tick[2]=Rodada.__init__; tick[3]=outer while
+    tick = iter([agora_base, agora_base, agora_base, prazo_dt] + [prazo_dt] * 50)
+    agora_fn = lambda: next(tick, prazo_dt)
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    (tmp_path / 'estado').mkdir(exist_ok=True)
+    sites_cfg = {'PELANDO': {'habilitado': True, 'menus': [PEL], 'teto': None},
+                 'PROMOBIT': {'habilitado': False, 'menus': [PRO], 'teto': None},
+                 'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None}}
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg, 'prazo_rodada_min': 1}),
+        encoding='utf-8')
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    abrir = AbrirFalso(rotas)
+    cli.main([], base=str(tmp_path), configurar=False, avisador=Avisos(), agora=agora_fn,
+             fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw),
+             fazer_banco=lambda c: BancoFalso())
+    assert not (tmp_path / 'estado' / 'rodada.em_curso').exists()
 
 
 # -- BSV-72: log_debug ---------------------------------------------------------------------------

@@ -116,7 +116,7 @@ def ler_em_curso(caminho):
         with open(caminho, encoding='utf-8') as f:
             dado = json.load(f)
         if not isinstance(dado, dict):
-            raise ValueError('nao e dict')
+            raise TypeError('nao e dict')
         return dado.get('inicio'), dado.get('passo'), dado.get('hora')
     except FileNotFoundError:
         return None, None, None

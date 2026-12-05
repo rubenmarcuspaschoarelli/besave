@@ -4,8 +4,12 @@ import json
 import logging
 import os
 
-import pytest
-from webapoio.estado import apagar_em_curso, atualizar_em_curso, criar_em_curso, ler_em_curso
+from webapoio.estado import (
+    apagar_em_curso,
+    atualizar_em_curso,
+    criar_em_curso,
+    ler_em_curso,
+)
 
 HORA_BRT = '2026-12-04T23:00:00-03:00'
 HORA_BRT2 = '2026-12-04T23:05:00-03:00'
@@ -15,7 +19,8 @@ def test_criar_em_curso_cria_arquivo(tmp_path):
     caminho = str(tmp_path / 'estado' / 'rodada.em_curso')
     criar_em_curso(caminho, HORA_BRT)
     assert os.path.exists(caminho)
-    dado = json.loads(open(caminho, encoding='utf-8').read())
+    with open(caminho, encoding='utf-8') as f:
+        dado = json.loads(f.read())
     assert dado == {'inicio': HORA_BRT}
 
 
@@ -29,7 +34,8 @@ def test_atualizar_em_curso_regrava_com_passo(tmp_path):
     caminho = str(tmp_path / 'rodada.em_curso')
     criar_em_curso(caminho, HORA_BRT)
     atualizar_em_curso(caminho, 'http pelando /recentes', HORA_BRT2)
-    dado = json.loads(open(caminho, encoding='utf-8').read())
+    with open(caminho, encoding='utf-8') as f:
+        dado = json.loads(f.read())
     assert dado == {'inicio': HORA_BRT, 'passo': 'http pelando /recentes', 'hora': HORA_BRT2}
 
 
@@ -38,7 +44,8 @@ def test_atualizar_em_curso_preserva_inicio(tmp_path):
     criar_em_curso(caminho, HORA_BRT)
     atualizar_em_curso(caminho, 'banco pelando /recentes', HORA_BRT2)
     atualizar_em_curso(caminho, 'http promobit /recentes', '2026-12-04T23:10:00-03:00')
-    dado = json.loads(open(caminho, encoding='utf-8').read())
+    with open(caminho, encoding='utf-8') as f:
+        dado = json.loads(f.read())
     assert dado['inicio'] == HORA_BRT
 
 
@@ -85,7 +92,8 @@ def test_conteudo_sem_segredo(tmp_path):
     caminho = str(tmp_path / 'rodada.em_curso')
     criar_em_curso(caminho, HORA_BRT)
     atualizar_em_curso(caminho, 'http pelando /recentes', HORA_BRT2)
-    conteudo = open(caminho, encoding='utf-8').read()
+    with open(caminho, encoding='utf-8') as f:
+        conteudo = f.read()
     assert 'https://' not in conteudo
     assert 'SELECT' not in conteudo
     # o passo tem site e rótulo do menu, não a URL completa

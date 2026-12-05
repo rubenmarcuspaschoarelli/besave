@@ -87,7 +87,7 @@ def main(argv=None, base=None, fazer_http=None, fazer_banco=None, avisador=None,
         try:
             if carregar(os.path.join(base, 'conf', 'config.json')).get('log_debug'):
                 log.setLevel(logging.DEBUG)
-        except Exception:
+        except (OSError, ValueError, KeyError):
             pass
     try:
         with Trava(os.path.join(base, 'estado', 'rodada.lock')):
