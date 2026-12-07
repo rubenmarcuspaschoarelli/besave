@@ -15,6 +15,8 @@ UA_PADRAO = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 
 HOSTS = {PELANDO: 'www.pelando.com.br', PROMOBIT: 'www.promobit.com.br', PECHINCHOU: 'pechinchou.com.br'}
 
+LIMITE_TAREFA_MIN = 30  # limite do Agendador (agendar.ps1); prazo_rodada_min + http_total_s/60 < isso
+
 PADROES = {
     'db': {},
     'alerta': {},
@@ -24,6 +26,9 @@ PADROES = {
     'teto_rodada': 70,
     'idade_max_horas': 24,
     'pausa_bloqueio_horas': 12,
+    'prazo_rodada_min': 25,
+    'http_total_s': 60,
+    'log_debug': False,
     'sites': {
         PELANDO: {
             'habilitado': True, 'teto': 30,
@@ -82,8 +87,13 @@ VALIDADORES = {
     'teto_rodada': _inteiro_positivo,
     'idade_max_horas': lambda v: _num(v) and v > 0,
     'pausa_bloqueio_horas': _inteiro_positivo,
+    'prazo_rodada_min': _inteiro_positivo,
+    'http_total_s': _inteiro_positivo,
+    'log_debug': lambda v: isinstance(v, bool),
 }
 SECRETOS = ('db', 'alerta')
+
+_DB_TIMEOUT_PADROES = {'call_timeout_s': 30, 'conectar_timeout_s': 20}
 
 
 def menu_permitido(site, url):
@@ -195,6 +205,23 @@ def carregar(caminho, ambiente=None):
         cfg[chave] = copy.deepcopy(PADROES[chave])
     cfg['pausa_s'] = tuple(cfg['pausa_s'])
     cfg['sites'] = _sites(bruto.get('sites'))
+    # limites de timeout dentro do bloco db
+    db = cfg['db']
+    for chave_db, padrao_db in _DB_TIMEOUT_PADROES.items():
+        v = db.get(chave_db)
+        if v is not None and not _inteiro_positivo(v):
+            log.warning('config: db.%s invalido; usando o padrao %d', chave_db, padrao_db)
+            db[chave_db] = padrao_db
+        elif v is None:
+            db[chave_db] = padrao_db
+    # validação cruzada: prazo + http deve caber no limite da tarefa
+    if cfg['prazo_rodada_min'] + cfg['http_total_s'] / 60 >= LIMITE_TAREFA_MIN:
+        log.warning(
+            'config: prazo_rodada_min=%d + http_total_s=%d/60 >= %d (limite da tarefa); usando os padroes',
+            cfg['prazo_rodada_min'], cfg['http_total_s'], LIMITE_TAREFA_MIN,
+        )
+        cfg['prazo_rodada_min'] = PADROES['prazo_rodada_min']
+        cfg['http_total_s'] = PADROES['http_total_s']
     senha = ambiente.get('BESAVE_WEB_SENHA')
     if senha:
         cfg['db']['senha'] = senha

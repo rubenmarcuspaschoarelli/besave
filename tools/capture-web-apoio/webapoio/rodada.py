@@ -12,7 +12,8 @@ from datetime import timedelta, timezone
 from urllib.parse import urlsplit
 
 from . import cupons as cup
-from .banco import BancoFora, ErroDado
+from .banco import BancoFora, BancoTimeout, ErroDado
+from .estado import atualizar_em_curso
 from .extrair import (
     EXTRATORES,
     EXTRATORES_PAGINA,
@@ -108,23 +109,37 @@ class Resultado:
     linhas: list = field(default_factory=list)       # linhas gravadas (ou que seriam, no simular)
     pausas_novas: dict = field(default_factory=dict) # {chave_site: datetime UTC} (BSV-70)
     resumo_sitemap: dict = field(default_factory=dict)  # {site_chave: ResultadoSitemap}
+    prazo_atingido: bool = False
+    ultimo_passo: str | None = None
+    prazo_min: int = 25
 
 
 def mensagem(resultado):
-    """Texto da mensagem única da rodada, ou None sem problema (Saída 7)."""
+    """Texto da mensagem única da rodada, ou None sem problema (Saída 7, BSV-72)."""
     n = resultado.gravadas
     if resultado.banco_fora:
         return f'Captura web: banco fora do ar; gravadas {n} oferta(s) antes da falha.'
+    partes_prazo = []
+    if resultado.prazo_atingido:
+        passo = resultado.ultimo_passo or 'desconhecido'
+        partes_prazo.append(
+            f'Captura web: rodada parou no prazo de {resultado.prazo_min} min (último passo: {passo}). '
+            f'Gravadas {n} oferta(s).'
+        )
     if not resultado.problemas:
-        return None
+        return partes_prazo[0] if partes_prazo else None
     ordem = [NOMES[k] for k in ORDEM_SITES]
-    problemas = sorted(resultado.problemas, key=lambda p: ordem.index(p[0]))  # estável: menus na ordem
+    problemas = sorted(resultado.problemas, key=lambda p: ordem.index(p[0]))
     partes = '; '.join(f'{site} {problema}' for site, problema in problemas)
-    return f'Captura web: {partes}. Gravadas {n} oferta(s).'
+    msg_problemas = f'Captura web: {partes}. Gravadas {n} oferta(s).'
+    if partes_prazo:
+        return partes_prazo[0] + '\n' + msg_problemas
+    return msg_problemas
 
 
 class Rodada:
-    def __init__(self, cfg, http, banco, agora, vistas, simular=False, pausas=None):
+    def __init__(self, cfg, http, banco, agora, vistas, simular=False, pausas=None,
+                 em_curso_path=None):
         self.cfg = cfg
         self.http = http
         self.banco = banco
@@ -137,7 +152,14 @@ class Rodada:
         self._slugs_rodada = set()  # slugs do sitemap já gravados nesta rodada (chave SITE:slug:*)
         self._redirect_count = 0
         self._ultimo_redirect_inicio = None
-        self.r = Resultado()
+        self._banco_timeout_count = 0  # consecutivos em gravar (BSV-72)
+        self._em_curso_path = em_curso_path
+        self._ultimo_passo = None  # último passo executado (http/banco, site, rotulo)
+        self._rotulo_atual = None  # rótulo do menu em processamento (para _avaliar)
+        prazo_min = cfg.get('prazo_rodada_min') or 25
+        self._prazo_dt = agora() + timedelta(minutes=prazo_min)
+        self._prazo_min = prazo_min
+        self.r = Resultado(prazo_min=prazo_min)
         self.sites = []
         for chave in ORDEM_SITES:
             s = cfg['sites'].get(chave) or {}
@@ -168,17 +190,32 @@ class Rodada:
             horas = self.cfg.get('pausa_bloqueio_horas', 12)
             self.r.pausas_novas[site.chave] = self.agora() + timedelta(hours=horas)
 
+    def _prazo_passou(self):
+        return self.agora() >= self._prazo_dt
+
     # -- laço ---------------------------------------------------------------------------------------
     def executar(self):
         teto = self.cfg['teto_rodada']
         try:
             while self.r.gravadas < teto:
+                if self._prazo_passou():
+                    self.r.prazo_atingido = True
+                    self.r.ultimo_passo = self._ultimo_passo
+                    self._preencher_nao_avaliadas_prazo()
+                    break
                 algum = False
                 for site in self.sites:
                     if self.r.gravadas >= teto:
                         break
+                    if self._prazo_passou():
+                        self.r.prazo_atingido = True
+                        self.r.ultimo_passo = self._ultimo_passo
+                        self._preencher_nao_avaliadas_prazo()
+                        break
                     if self._turno(site):
                         algum = True
+                if self.r.prazo_atingido:
+                    break
                 if not algum:
                     break
         except BancoFora as e:
@@ -191,7 +228,26 @@ class Rodada:
                     lidas=site._sm_lidas,
                     paginas=site._sm_paginas,
                 )
+        self.r.ultimo_passo = self._ultimo_passo
         return self.r
+
+    def _preencher_nao_avaliadas_prazo(self):
+        """Preenche nao_avaliadas em todos os menus ainda não esgotados."""
+        for site in self.sites:
+            if site.parado:
+                continue
+            for m in site.menus:
+                if m.ofertas is not None and not m.fim:
+                    m.resumo.nao_avaliadas = max(0, m.resumo.lidas - m.resumo.avaliadas)
+
+    def _registrar_passo(self, tipo, site_chave, rotulo):
+        """Registra o passo atual: loga DEBUG, atualiza em_curso se configurado."""
+        passo = f'{tipo} {site_chave.lower()} {rotulo}'
+        self._ultimo_passo = passo
+        log.debug('passo: %s', passo)
+        if self._em_curso_path is not None:
+            brt = self.agora().astimezone(_BRASILIA).isoformat(timespec='seconds')
+            atualizar_em_curso(self._em_curso_path, passo, brt)
 
     def _redirect_max_atingido(self, site):
         """True se o Promobit atingiu redirect_max; marca site parado e contabiliza nao_avaliadas."""
@@ -230,10 +286,13 @@ class Rodada:
                 if menu.ofertas is None:
                     self._baixar(site, menu)
                 while not menu.fim and menu.pos < len(menu.ofertas):
+                    if self._prazo_passou():
+                        return False
                     oferta = menu.ofertas[menu.pos]
                     if self._redirect_max_atingido(site):
                         return False
                     menu.pos += 1
+                    self._rotulo_atual = menu.rotulo
                     if self._processar(site, menu, oferta):
                         site.gravadas += 1
                         site.ponteiro = (i + 1) % n
@@ -265,6 +324,8 @@ class Rodada:
             if not extrator:
                 site._sm_fim = True
                 return False
+            self._rotulo_atual = 'sitemap'
+            self._registrar_passo('http', site.chave, 'sitemap')
             try:
                 xml = self.http.get(site.sitemap_cfg)
             except SemResposta as e:
@@ -315,6 +376,8 @@ class Rodada:
             if not extrator_pagina:
                 site._sm_fim = True
                 return False
+            self._rotulo_atual = 'sitemap'
+            self._registrar_passo('http', site.chave, 'sitemap')
             try:
                 html_pagina = self.http.get(url_pagina)
             except SemResposta as e:
@@ -367,6 +430,7 @@ class Rodada:
 
     def _baixar(self, site, menu):
         menu.ofertas = []
+        self._registrar_passo('http', site.chave, menu.rotulo)
         try:
             pagina = self.http.get(menu.url)
         except SemResposta as e:
@@ -436,6 +500,7 @@ class Rodada:
             self._ultimo_redirect_inicio = self.agora()
             self._redirect_count += 1
             log.info('[promobit] redirect %s (%d/%d)', oferta.id_origem, self._redirect_count, redirect_max)
+            self._registrar_passo('http', site.chave, '/redirect')
             try:
                 url = url_redirect_promobit(self.http.get(REDIRECT_PROMOBIT.format(id=oferta.id_origem)))
             except SemResposta:
@@ -448,6 +513,7 @@ class Rodada:
         if cs and cs in self.vistas:
             return 'vista_local', None
         if eh_encurtador(url):
+            self._registrar_passo('http', site.chave, '/encurtador')
             url = resolver_encurtador(url, self.http.location)
             if not url:
                 return 'encurtador_nao_resolvido', None
@@ -461,6 +527,7 @@ class Rodada:
         if id_produto in self.chaves_rodada:
             return 'vista_rodada', None
         if self.banco is not None:
+            self._registrar_passo('banco', site.chave, self._rotulo_atual or '?')
             try:
                 vista = self.banco.ja_vista(trecho, oferta.preco_por, loja, oferta.titulo)
             except ErroDado as e:
@@ -488,11 +555,21 @@ class Rodada:
                      oferta.preco_por, linha['titulo'])
             self.chaves_rodada.add(id_produto)
             return 'gravada', dict(linha, id=None)
+        self._registrar_passo('banco', site.chave, self._rotulo_atual or '?')
         try:
             id_oferta = self.banco.gravar(linha)
+        except BancoTimeout:
+            # INSERT pode ou não ter feito COMMIT; não repetir. Dois seguidos -> BancoFora.
+            self._banco_timeout_count += 1
+            log.warning('gravar timeout (banco_timeout #%d); oferta %s pulada',
+                        self._banco_timeout_count, oferta.chave_local)
+            if self._banco_timeout_count >= 2:
+                raise BancoFora('dois banco_timeout seguidos')
+            return 'banco_timeout', None
         except ErroDado as e:
             log.error('INSERT falhou (%s); oferta %s pulada', e, oferta.chave_local)
             return 'erro_insert', None
+        self._banco_timeout_count = 0  # INSERT bem-sucedido reset o contador
         log.info('gravada ID_OFERTA=%s %s %s %s', id_oferta, NOMES[site.chave], loja, limpa)
         self.chaves_rodada.add(id_produto)
         return 'gravada', dict(linha, id=id_oferta)

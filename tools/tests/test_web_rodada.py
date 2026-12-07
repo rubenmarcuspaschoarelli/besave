@@ -1,4 +1,5 @@
-"""BSV-66 Saída 7: cotas com rodízio, avisos (texto inteiro), --simular, trava; fixtures de ponta a ponta."""
+"""BSV-66 Saída 7: cotas com rodízio, avisos (texto inteiro), --simular, trava; fixtures de ponta a ponta.
+BSV-72: banco_timeout, prazo_rodada_min, rodada.em_curso."""
 
 import json
 from decimal import Decimal
@@ -21,7 +22,7 @@ from web_falso import (
     redirect_promobit,
 )
 from webapoio import cli
-from webapoio.banco import BancoFora
+from webapoio.banco import BancoFora, BancoTimeout
 from webapoio.estado import Trava, gravar_pausas, ler_pausas
 from webapoio.http import Http
 from webapoio.rodada import mensagem
@@ -219,7 +220,7 @@ def _cli(tmp_path, argv, banco, avisos, rotas=None):
                                       encoding='utf-8')
     abrir = AbrirFalso(rotas)
     codigo = cli.main(argv, base=str(tmp_path), configurar=False, avisador=avisos, agora=lambda: AGORA,
-                      fazer_http=lambda ua, p: Http(ua, p, abrir=abrir, dormir=lambda s: None),
+                      fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw),
                       fazer_banco=lambda c: banco)
     return codigo, abrir
 
@@ -486,11 +487,14 @@ def test_intervalo_redirect_dorme_diferenca():
             f'https://www.amazon.com.br/dp/B0PROM{i:04d}?tag=p-20'))
 
     def _fazer_agora(delta_s):
-        """Retorna mock agora: 3 primeiras chamadas = AGORA, restantes = AGORA + delta_s."""
+        """Retorna mock agora: 6 primeiras chamadas = AGORA, restantes = AGORA + delta_s.
+
+        BSV-72 adicionou agora() em __init__ (prazo_dt), executar() (2×) e _turno() (1×),
+        mais _processar() para novas_vistas: 4 chamadas extras antes de redirect_inicio."""
         n = [0]
         def _agora():
             n[0] += 1
-            return AGORA if n[0] <= 3 else AGORA + timedelta(seconds=delta_s)
+            return AGORA if n[0] <= 6 else AGORA + timedelta(seconds=delta_s)
         return _agora
 
     def _rodar_com_tempo(delta_s):
@@ -672,7 +676,7 @@ def _cli_bsv70(tmp_path, argv, rotas, banco=None, avisos=None, agora_fn=None):
     abrir = AbrirFalso(rotas)
     agora = agora_fn or (lambda: AGORA)
     codigo = cli.main(argv, base=str(tmp_path), configurar=False, avisador=avisos, agora=agora,
-                      fazer_http=lambda ua, p: Http(ua, p, abrir=abrir, dormir=lambda s: None),
+                      fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw),
                       fazer_banco=lambda c: banco)
     return codigo, abrir
 
@@ -718,3 +722,322 @@ def test_cli_pausa_vencida_sai_do_arquivo(tmp_path):
     if p.exists():
         pausas_relidas = ler_pausas(str(p), AGORA)
         assert 'PROMOBIT' not in pausas_relidas
+
+
+# -- BSV-72: banco_timeout em gravar -------------------------------------------------------------------
+
+class BancoComTimeout(BancoFalso):
+    """BancoFalso que levanta BancoTimeout nas primeiras N gravações."""
+    def __init__(self, timeouts=1, **kw):
+        super().__init__(**kw)
+        self._timeouts_restantes = timeouts
+        self.n_gravar = 0
+
+    def gravar(self, linha):
+        self.n_gravar += 1
+        if self._timeouts_restantes > 0:
+            self._timeouts_restantes -= 1
+            raise BancoTimeout('DPI-1067')
+        return super().gravar(linha)
+
+
+def test_banco_timeout_descarte_nao_permanente():
+    """banco_timeout não entra em novas_vistas (não-permanente); a oferta pode retornar na rodada seguinte."""
+    banco = BancoComTimeout(timeouts=1)
+    res, r, _abrir, _ = rodar(_rotas_tres_sites(n=2), cfg(('PELANDO',), por_menu=5, teto=10), banco=banco)
+    # a primeira oferta foi banco_timeout; as demais foram gravadas
+    descartes = {k: v for resumo in res.resumo.values() for k, v in resumo.descartes.items()}
+    assert descartes.get('banco_timeout') == 1
+    assert len(banco.gravadas) > 0
+    # a oferta banco_timeout não está em novas_vistas (não-permanente)
+    assert all('banco_timeout' not in v for v in r.novas_vistas.values())
+
+
+def test_banco_timeout_dois_seguidos_banco_fora():
+    """Dois banco_timeout consecutivos → BancoFora; rodada para."""
+    banco = BancoComTimeout(timeouts=2)
+    res, _, _, _ = rodar(_rotas_tres_sites(n=4), cfg(('PELANDO',), por_menu=5, teto=10), banco=banco)
+    assert res.banco_fora
+    # rodada parou antes de gravar tudo
+    assert len(banco.gravadas) == 0
+
+
+# -- BSV-72: prazo_rodada_min -------------------------------------------------------------------------
+
+def _cfg_prazo(prazo_min=25, **kwargs):
+    """Config com prazo_rodada_min customizado."""
+    c = cfg(**kwargs)
+    c['prazo_rodada_min'] = prazo_min
+    return c
+
+
+def _rodar_tempo_prazo(rotas, c, tempos, banco=None):
+    """rodar() com relógio que fornece os instantes de `tempos` a cada chamada a agora()."""
+    tick = iter(tempos)
+
+    def agora_fn():
+        return next(tick, tempos[-1])
+
+    abrir = AbrirFalso(rotas)
+    http = Http('UA', (0, 0), abrir=abrir, dormir=lambda s: None)
+    banco = banco or BancoFalso()
+    r = Rodada(c, http, banco, agora_fn, {})
+    res = r.executar()
+    return res, r, abrir, banco
+
+
+def test_prazo_antes_de_completar_para_rodada():
+    """Relógio que passa 25 min durante a rodada → prazo_atingido, nenhuma req/gravação depois."""
+    from datetime import UTC, datetime
+
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=25)
+
+    # tempos: início (cria Rodada), depois do prazo (checked before turn), ...
+    tempos = (
+        [agora_base] +                          # __init__ cria _prazo_dt = base + 25 min
+        [agora_base + timedelta(minutes=1)] +   # 1º loop _prazo_passou → não
+        [prazo_dt + timedelta(seconds=1)] * 50  # prazo passou: para
+    )
+
+    c = _cfg_prazo(prazo_min=25, sites=('PELANDO',), por_menu=5, teto=30)
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(5)]))}
+    res, _r, _abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
+
+    assert res.prazo_atingido
+    # nenhuma gravação — o prazo passou antes de processar qualquer oferta
+    assert banco.gravadas == []
+    # mensagem contém o texto exato da Saída 3
+    msg = mensagem(res)
+    assert msg is not None
+    assert 'rodada parou no prazo de 25 min' in msg
+    assert 'Gravadas 0 oferta(s)' in msg
+
+
+def test_prazo_no_limite_segue():
+    """Um segundo antes do prazo → rodada NÃO para por prazo."""
+    from datetime import UTC, datetime
+
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=25)
+
+    # Todos os checks de prazo ficam 1 s antes
+    tempos = [agora_base] + [prazo_dt - timedelta(seconds=1)] * 50
+
+    c = _cfg_prazo(prazo_min=25, sites=('PELANDO',), por_menu=5, teto=30)
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(3)]))}
+    res, _r, _abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
+
+    assert not res.prazo_atingido
+    assert len(banco.gravadas) > 0
+
+
+def test_prazo_mensagem_texto_exato():
+    """Mensagem de prazo tem o texto exato da Saída 3."""
+    from webapoio.rodada import Resultado
+
+    res = Resultado(gravadas=4, prazo_atingido=True, ultimo_passo='http pelando /recentes', prazo_min=2)
+    msg = mensagem(res)
+    assert msg == ('Captura web: rodada parou no prazo de 2 min '
+                   '(último passo: http pelando /recentes). Gravadas 4 oferta(s).')
+
+
+def test_prazo_exato_na_fronteira_para_rodada():
+    """agora() == prazo_dt exato → round para (>= não >)."""
+    from datetime import UTC, datetime
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=25)
+    # tick[0]=init; tick[1]=prazo_dt (outer while) → >= dispara, > não dispararia
+    tempos = [agora_base, prazo_dt] + [prazo_dt] * 50
+    c = _cfg_prazo(prazo_min=25, sites=('PELANDO',), por_menu=5, teto=30)
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(5)]))}
+    res, _r, _abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
+    assert res.prazo_atingido
+    assert banco.gravadas == []
+
+
+def test_prazo_dentro_do_turno_para_segunda_oferta():
+    """Prazo fire dentro do while de _turno, entre a 1ª e a 2ª oferta → 2ª não processada."""
+    from datetime import UTC, datetime
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=25)
+    # tick[0]=init; tick[1-5]=checks antes de gravar oferta 0; tick[6+]=prazo no while (antes de oferta 1)
+    tempos = (
+        [agora_base] +
+        [agora_base + timedelta(minutes=1)] * 5 +
+        [prazo_dt] * 50
+    )
+    c = _cfg_prazo(prazo_min=25, sites=('PELANDO',), por_menu=5, teto=30)
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100 + i) for i in range(5)]))}
+    _res, _r, _abrir, banco = _rodar_tempo_prazo(rotas, c, tempos, banco=BancoFalso())
+    assert len(banco.gravadas) == 1
+
+
+def test_banco_timeout_reset_apos_sucesso():
+    """Um timeout, depois gravação bem-sucedida, depois timeout não causa BancoFora (reset do contador)."""
+    class BancoTimeout1e3(BancoFalso):
+        def __init__(self):
+            super().__init__()
+            self._n = 0
+
+        def gravar(self, linha):
+            self._n += 1
+            if self._n in (1, 3):
+                raise BancoTimeout('DPI-1067')
+            return super().gravar(linha)
+
+    banco = BancoTimeout1e3()
+    res, _, _, _ = rodar(_rotas_tres_sites(n=4), cfg(('PELANDO',), por_menu=5, teto=10), banco=banco)
+    assert not res.banco_fora
+    # 2 timeouts não-consecutivos; rodada seguiu
+    descartes = {k: v for resumo in res.resumo.values() for k, v in resumo.descartes.items()}
+    assert descartes.get('banco_timeout') == 2
+
+
+# -- BSV-72: estado/rodada.em_curso via CLI -------------------------------------------------------
+
+def _cli_em_curso(tmp_path, argv, rotas, banco=None, avisos=None, agora_fn=None, em_curso_preexistente=None):
+    """CLI com config mínima e suporte a em_curso preexistente."""
+    banco = banco or BancoFalso()
+    avisos = avisos or Avisos()
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    sites_cfg = {'PELANDO': {'habilitado': True, 'menus': [PEL], 'teto': None},
+                 'PROMOBIT': {'habilitado': False, 'menus': [PRO], 'teto': None},
+                 'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None}}
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg}), encoding='utf-8')
+    estado = tmp_path / 'estado'
+    estado.mkdir(exist_ok=True)
+    if em_curso_preexistente is not None:
+        (estado / 'rodada.em_curso').write_text(em_curso_preexistente, encoding='utf-8')
+    abrir = AbrirFalso(rotas)
+    agora = agora_fn or (lambda: AGORA)
+    codigo = cli.main(argv, base=str(tmp_path), configurar=False, avisador=avisos, agora=agora,
+                      fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw),
+                      fazer_banco=lambda c: banco)
+    return codigo, avisos, tmp_path
+
+
+def test_cli_simular_nao_toca_em_curso(tmp_path):
+    """`--simular` não cria nem lê rodada.em_curso."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    _codigo, _avisos, base = _cli_em_curso(tmp_path, ['--simular'], rotas,
+                                            em_curso_preexistente='{"inicio":"2026-12-04T23:00:00-03:00"}')
+    em_curso = base / 'estado' / 'rodada.em_curso'
+    # arquivo preexistente não foi apagado nem alterado
+    assert em_curso.exists()
+    conteudo = json.loads(em_curso.read_text(encoding='utf-8'))
+    assert 'passo' not in conteudo  # não foi atualizado
+
+
+def test_cli_simular_nao_avisa_interrompida(tmp_path):
+    """`--simular` não envia aviso mesmo com arquivo preexistente."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    conteudo = '{"inicio":"2026-12-04T23:00:00-03:00","passo":"http pelando /recentes","hora":"2026-12-04T23:01:00-03:00"}'
+    _codigo, avisos, _base = _cli_em_curso(tmp_path, ['--simular'], rotas,
+                                            em_curso_preexistente=conteudo)
+    assert not any('não terminou' in t for t in avisos.textos)
+
+
+def test_cli_em_curso_aviso_texto_exato(tmp_path):
+    """Arquivo existente → aviso com texto inteiro da Saída 4."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    conteudo = json.dumps({
+        'inicio': '2026-12-04T23:00:00-03:00',
+        'passo': 'http pelando /recentes',
+        'hora': '2026-12-04T23:01:30-03:00',
+    })
+    _codigo, avisos, _base = _cli_em_curso(tmp_path, [], rotas, em_curso_preexistente=conteudo)
+    esperado = ('Captura web: a rodada de 04/12 23:00 não terminou '
+                '(último passo às 23:01:30: http pelando /recentes).')
+    assert esperado in avisos.textos
+
+
+def test_cli_em_curso_ilegivel_aviso_desconhecido(tmp_path):
+    """Arquivo ilegível → aviso com `último passo desconhecido`."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    _codigo, avisos, _base = _cli_em_curso(tmp_path, [], rotas,
+                                            em_curso_preexistente='{ INVALIDO }')
+    assert any('último passo desconhecido' in t for t in avisos.textos)
+
+
+def test_cli_em_curso_apagado_no_fim_normal(tmp_path):
+    """Rodada normal apaga rodada.em_curso ao final."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    _codigo, _avisos, base = _cli_em_curso(tmp_path, [], rotas)
+    assert not (base / 'estado' / 'rodada.em_curso').exists()
+
+
+def test_cli_em_curso_apagado_no_fim_banco_fora(tmp_path):
+    """BancoFora apaga rodada.em_curso ao final."""
+    class BancoSemAbrir(BancoFalso):
+        def abrir(self):
+            return False
+
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    # banco não abre → SAIDA_BANCO sem criar em_curso
+    _codigo, _avisos, base = _cli_em_curso(tmp_path, [], rotas, banco=BancoSemAbrir())
+    assert not (base / 'estado' / 'rodada.em_curso').exists()
+
+
+def test_cli_em_curso_criado_e_apagado(tmp_path):
+    """em_curso é criado durante a rodada e apagado ao terminar."""
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    _codigo, _avisos, base = _cli_em_curso(tmp_path, [], rotas)
+    # após a rodada o arquivo não existe (foi apagado)
+    assert not (base / 'estado' / 'rodada.em_curso').exists()
+
+
+def test_cli_em_curso_apagado_no_fim_pelo_prazo(tmp_path):
+    """em_curso é apagado mesmo quando a rodada termina pelo prazo."""
+    from datetime import UTC, datetime
+    agora_base = datetime(2026, 11, 25, 23, 0, 0, tzinfo=UTC)
+    prazo_dt = agora_base + timedelta(minutes=1)
+    # tick[0]=agora_atual; tick[1]=agora_brt p/ criar_em_curso; tick[2]=Rodada.__init__; tick[3]=outer while
+    tick = iter([agora_base, agora_base, agora_base, prazo_dt] + [prazo_dt] * 50)
+    agora_fn = lambda: next(tick, prazo_dt)
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    (tmp_path / 'estado').mkdir(exist_ok=True)
+    sites_cfg = {'PELANDO': {'habilitado': True, 'menus': [PEL], 'teto': None},
+                 'PROMOBIT': {'habilitado': False, 'menus': [PRO], 'teto': None},
+                 'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None}}
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg, 'prazo_rodada_min': 1}),
+        encoding='utf-8')
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    abrir = AbrirFalso(rotas)
+    cli.main([], base=str(tmp_path), configurar=False, avisador=Avisos(), agora=agora_fn,
+             fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw),
+             fazer_banco=lambda c: BancoFalso())
+    assert not (tmp_path / 'estado' / 'rodada.em_curso').exists()
+
+
+# -- BSV-72: log_debug ---------------------------------------------------------------------------
+
+def test_log_debug_true_seta_nivel_debug(tmp_path):
+    """`log_debug: true` → log.level == DEBUG após main()."""
+    import logging as _logging
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    sites_cfg = {'PELANDO': {'habilitado': False, 'menus': [PEL], 'teto': None},
+                 'PROMOBIT': {'habilitado': False, 'menus': [PRO], 'teto': None},
+                 'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None}}
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg, 'log_debug': True}), encoding='utf-8')
+    logger = _logging.getLogger('captura_web')
+    original_level = logger.level
+    original_handlers = list(logger.handlers)
+    try:
+        cli.main([], base=str(tmp_path), configurar=True,
+                 fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=AbrirFalso({}),
+                                                    dormir=lambda s: None, **kw),
+                 fazer_banco=lambda c: BancoFalso())
+        assert logger.level == _logging.DEBUG
+    finally:
+        logger.setLevel(original_level)
+        for h in list(logger.handlers):
+            if h not in original_handlers:
+                logger.removeHandler(h)
+                h.close()
