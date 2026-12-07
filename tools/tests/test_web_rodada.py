@@ -1100,3 +1100,40 @@ def test_config_lido_uma_vez_por_rodada(tmp_path):
                  fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw),
                  fazer_banco=lambda c: BancoFalso())
         assert mock_carregar.call_count == 1
+
+
+def test_warn_config_invalido_vai_para_log_arquivo(tmp_path):
+    """WARN do carregar() aparece no arquivo de log (configurar_log antes de carregar)."""
+    import logging as _logging
+    from unittest import mock
+
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    (tmp_path / 'estado').mkdir(exist_ok=True)
+    sites_cfg = {'PELANDO': {'habilitado': False, 'menus': [PEL], 'teto': None},
+                 'PROMOBIT': {'habilitado': False, 'menus': [PRO], 'teto': None},
+                 'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None}}
+    # por_menu inválido → WARN "config: por_menu invalido; usando o padrao 10"
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg, 'por_menu': 'invalido'}),
+        encoding='utf-8')
+    logger = _logging.getLogger('captura_web')
+    original_handlers = list(logger.handlers)
+    original_level = logger.level
+    try:
+        with mock.patch('webapoio.cli.carregar', wraps=cli.carregar) as mock_carregar:
+            cli.main([], base=str(tmp_path), configurar=True,
+                     fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=AbrirFalso({}),
+                                                        dormir=lambda s: None, **kw),
+                     fazer_banco=lambda c: BancoFalso())
+            assert mock_carregar.call_count == 1
+        log_path = tmp_path / 'log' / 'captura_web.log'
+        assert log_path.exists(), 'arquivo de log não foi criado'
+        conteudo = log_path.read_text(encoding='utf-8')
+        assert 'por_menu' in conteudo, 'WARN do config não apareceu no arquivo de log'
+    finally:
+        logger.setLevel(original_level)
+        for h in list(logger.handlers):
+            if h not in original_handlers:
+                logger.removeHandler(h)
+                h.close()

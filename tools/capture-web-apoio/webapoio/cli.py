@@ -82,11 +82,11 @@ def main(argv=None, base=None, fazer_http=None, fazer_banco=None, avisador=None,
     args = p.parse_args(argv)
     base = base or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     agora = agora or _agora
-    cfg = carregar(os.path.join(base, 'conf', 'config.json'))
     if configurar:
         configurar_log(base)
-        if cfg.get('log_debug'):
-            log.setLevel(logging.DEBUG)
+    cfg = carregar(os.path.join(base, 'conf', 'config.json'))
+    if configurar and cfg.get('log_debug'):
+        log.setLevel(logging.DEBUG)
     try:
         with Trava(os.path.join(base, 'estado', 'rodada.lock')):
             return _rodar(args, base, fazer_http, fazer_banco, avisador, agora, cfg)

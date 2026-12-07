@@ -37,9 +37,15 @@
 | MUT-F3b | Remove bloco `prazo_atingido` de `mensagem()` (prazo nunca aparece) | `rodada.py:123–125` | `test_web_rodada.py:876` (`test_prazo_e_problema_numa_mensagem_so`) | **MORTO** |
 | MUT-F4a | Adiciona segunda chamada `carregar()` no início de `_rodar()` | `cli.py:92` | `test_web_rodada.py:1084` (`test_config_lido_uma_vez_por_rodada`) | **MORTO** |
 
-**Resumo:** 7 mortos, 1 equivalente, 0 vivos.
+### Lote 3 — Regressão Fix 4 (ordem configurar_log / carregar)
 
-**Nota sobre MUT-F1c:** Em todos os cenários de teste, quando o prazo dispara no `_turno_sitemap`, `_sm_lidas == sm.resumo.avaliadas` (cada oferta lida é imediatamente avaliada antes do próximo check de prazo), portanto `max(0, _sm_lidas - avaliadas) == 0` com ou sem o bloco. O mutante é semanticamente equivalente nos testes existentes. O bloco em `rodada.py:238–240` cobre o caso real em que ofertas lidas ficam pendentes de avaliação quando o prazo corta o `while` antes do `_processar` concluir — situação que não ocorre nos fixtures sintéticos de teste. Não é um defeito de implementação; a cobertura desse ramo requereria fixtures com `_sm_lidas > avaliadas`, que depende de concorrência de estado interna não exposta nos testes unitários.
+| ID | Mutante | Arquivo:linha | Teste que mata | Resultado |
+|----|---------|---------------|----------------|-----------|
+| MUT-F4b | Move `carregar()` para antes de `configurar_log()` (ordem trocada) | `cli.py:85–89` | `test_web_rodada.py` (`test_warn_config_invalido_vai_para_log_arquivo`) | **MORTO** |
+
+**Resumo:** 8 mortos, 1 equivalente, 0 vivos.
+
+**Nota sobre MUT-F1c:** Mutante equivalente. No fluxo do `_turno_sitemap`, cada página baixada é avaliada imediatamente na mesma iteração do `while` (via `_processar` ou `pagina_sem_dado`); o check de prazo ocorre no topo da iteração seguinte. Portanto `_sm_lidas == sm.resumo.avaliadas` sempre quando o prazo dispara, e `max(0, _sm_lidas - avaliadas) == 0` com ou sem o bloco. Não existe cenário no código em que uma página seja baixada e fique sem avaliação; o bloco é defensivo mas inatingível.
 
 ---
 
