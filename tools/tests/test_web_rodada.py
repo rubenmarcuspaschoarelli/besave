@@ -873,6 +873,42 @@ def test_prazo_dentro_do_turno_para_segunda_oferta():
     assert len(banco.gravadas) == 1
 
 
+def test_prazo_e_problema_numa_mensagem_so():
+    """Prazo + problema de site → mensagem única separada por `;`, não duas mensagens."""
+    from webapoio.rodada import Resultado
+
+    res = Resultado(
+        gravadas=1,
+        prazo_atingido=True,
+        ultimo_passo='http pelando /recentes',
+        prazo_min=25,
+        problemas=[('Promobit', 'bloqueado (HTTP 429)')],
+    )
+    msg = mensagem(res)
+    assert msg is not None
+    # uma só mensagem
+    assert msg.count('Captura web:') == 1
+    assert 'rodada parou no prazo de 25 min' in msg
+    assert 'Promobit bloqueado (HTTP 429)' in msg
+    assert msg.endswith('Gravadas 1 oferta(s).')
+    # prazo antes do problema
+    idx_prazo = msg.index('rodada parou')
+    idx_prob = msg.index('Promobit')
+    assert idx_prazo < idx_prob
+
+
+def test_mensagem_so_problemas_sem_prazo():
+    """Apenas problema sem prazo → formato antigo preservado."""
+    from webapoio.rodada import Resultado
+
+    res = Resultado(
+        gravadas=3,
+        problemas=[('Pelando', 'estrutura mudou')],
+    )
+    msg = mensagem(res)
+    assert msg == 'Captura web: Pelando estrutura mudou. Gravadas 3 oferta(s).'
+
+
 def test_banco_timeout_reset_apos_sucesso():
     """Um timeout, depois gravação bem-sucedida, depois timeout não causa BancoFora (reset do contador)."""
     class BancoTimeout1e3(BancoFalso):
@@ -1035,6 +1071,66 @@ def test_log_debug_true_seta_nivel_debug(tmp_path):
                                                     dormir=lambda s: None, **kw),
                  fazer_banco=lambda c: BancoFalso())
         assert logger.level == _logging.DEBUG
+    finally:
+        logger.setLevel(original_level)
+        for h in list(logger.handlers):
+            if h not in original_handlers:
+                logger.removeHandler(h)
+                h.close()
+
+
+# -- fix BSV-72: config.json lido uma vez por rodada -------------------------------------------
+
+def test_config_lido_uma_vez_por_rodada(tmp_path):
+    """carregar() chamado exatamente uma vez mesmo com log_debug=true."""
+    from unittest import mock
+
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    sites_cfg = {'PELANDO': {'habilitado': True, 'menus': [PEL], 'teto': None},
+                 'PROMOBIT': {'habilitado': False, 'menus': [PRO], 'teto': None},
+                 'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None}}
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg, 'log_debug': True}), encoding='utf-8')
+    (tmp_path / 'estado').mkdir(exist_ok=True)
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(100)]))}
+    abrir = AbrirFalso(rotas)
+    with mock.patch('webapoio.cli.carregar', wraps=cli.carregar) as mock_carregar:
+        cli.main([], base=str(tmp_path), configurar=False, avisador=Avisos(),
+                 fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw),
+                 fazer_banco=lambda c: BancoFalso())
+        assert mock_carregar.call_count == 1
+
+
+def test_warn_config_invalido_vai_para_log_arquivo(tmp_path):
+    """WARN do carregar() aparece no arquivo de log (configurar_log antes de carregar)."""
+    import logging as _logging
+    from unittest import mock
+
+    conf = tmp_path / 'conf'
+    conf.mkdir(exist_ok=True)
+    (tmp_path / 'estado').mkdir(exist_ok=True)
+    sites_cfg = {'PELANDO': {'habilitado': False, 'menus': [PEL], 'teto': None},
+                 'PROMOBIT': {'habilitado': False, 'menus': [PRO], 'teto': None},
+                 'PECHINCHOU': {'habilitado': False, 'menus': [PEC], 'teto': None}}
+    # por_menu inválido → WARN "config: por_menu invalido; usando o padrao 10"
+    (conf / 'config.json').write_text(
+        json.dumps({'pausa_s': [0, 0], 'sites': sites_cfg, 'por_menu': 'invalido'}),
+        encoding='utf-8')
+    logger = _logging.getLogger('captura_web')
+    original_handlers = list(logger.handlers)
+    original_level = logger.level
+    try:
+        with mock.patch('webapoio.cli.carregar', wraps=cli.carregar) as mock_carregar:
+            cli.main([], base=str(tmp_path), configurar=True,
+                     fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=AbrirFalso({}),
+                                                        dormir=lambda s: None, **kw),
+                     fazer_banco=lambda c: BancoFalso())
+            assert mock_carregar.call_count == 1
+        log_path = tmp_path / 'log' / 'captura_web.log'
+        assert log_path.exists(), 'arquivo de log não foi criado'
+        conteudo = log_path.read_text(encoding='utf-8')
+        assert 'por_menu' in conteudo, 'WARN do config não apareceu no arquivo de log'
     finally:
         logger.setLevel(original_level)
         for h in list(logger.handlers):

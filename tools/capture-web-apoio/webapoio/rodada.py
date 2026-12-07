@@ -119,22 +119,18 @@ def mensagem(resultado):
     n = resultado.gravadas
     if resultado.banco_fora:
         return f'Captura web: banco fora do ar; gravadas {n} oferta(s) antes da falha.'
-    partes_prazo = []
+    partes = []
     if resultado.prazo_atingido:
         passo = resultado.ultimo_passo or 'desconhecido'
-        partes_prazo.append(
-            f'Captura web: rodada parou no prazo de {resultado.prazo_min} min (último passo: {passo}). '
-            f'Gravadas {n} oferta(s).'
-        )
-    if not resultado.problemas:
-        return partes_prazo[0] if partes_prazo else None
-    ordem = [NOMES[k] for k in ORDEM_SITES]
-    problemas = sorted(resultado.problemas, key=lambda p: ordem.index(p[0]))
-    partes = '; '.join(f'{site} {problema}' for site, problema in problemas)
-    msg_problemas = f'Captura web: {partes}. Gravadas {n} oferta(s).'
-    if partes_prazo:
-        return partes_prazo[0] + '\n' + msg_problemas
-    return msg_problemas
+        partes.append(f'rodada parou no prazo de {resultado.prazo_min} min (último passo: {passo})')
+    if resultado.problemas:
+        ordem = [NOMES[k] for k in ORDEM_SITES]
+        problemas = sorted(resultado.problemas, key=lambda p: ordem.index(p[0]))
+        for site, problema in problemas:
+            partes.append(f'{site} {problema}')
+    if not partes:
+        return None
+    return f'Captura web: {"; ".join(partes)}. Gravadas {n} oferta(s).'
 
 
 class Rodada:
@@ -232,13 +228,16 @@ class Rodada:
         return self.r
 
     def _preencher_nao_avaliadas_prazo(self):
-        """Preenche nao_avaliadas em todos os menus ainda não esgotados."""
+        """Preenche nao_avaliadas em todos os menus e no sitemap ainda não esgotados."""
         for site in self.sites:
             if site.parado:
                 continue
             for m in site.menus:
                 if m.ofertas is not None and not m.fim:
                     m.resumo.nao_avaliadas = max(0, m.resumo.lidas - m.resumo.avaliadas)
+            if site._sm_menu_obj is not None and not site._sm_fim:
+                sm = site._sm_menu_obj
+                sm.resumo.nao_avaliadas = max(0, site._sm_lidas - sm.resumo.avaliadas)
 
     def _registrar_passo(self, tipo, site_chave, rotulo):
         """Registra o passo atual: loga DEBUG, atualiza em_curso se configurado."""
@@ -320,6 +319,11 @@ class Rodada:
 
         # Carrega o sitemap na primeira vez (lazy)
         if not site._sm_entradas and site._sm_pos == 0 and not site._sm_fim:
+            if self._prazo_passou():
+                self.r.prazo_atingido = True
+                self.r.ultimo_passo = self._ultimo_passo
+                self._preencher_nao_avaliadas_prazo()
+                return False
             extrator = EXTRATORES_SITEMAP.get(site.chave)
             if not extrator:
                 site._sm_fim = True
@@ -344,6 +348,11 @@ class Rodada:
 
         # Percorre o sitemap até gravar uma oferta ou atingir condição terminal
         while site._sm_pos < len(site._sm_entradas):
+            if self._prazo_passou():
+                self.r.prazo_atingido = True
+                self.r.ultimo_passo = self._ultimo_passo
+                self._preencher_nao_avaliadas_prazo()
+                return False
             if site._sm_lidas >= site.complemento_max:
                 site._sm_fim = True
                 return False

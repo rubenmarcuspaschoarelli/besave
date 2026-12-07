@@ -117,10 +117,12 @@ def ler_em_curso(caminho):
             dado = json.load(f)
         if not isinstance(dado, dict):
             raise TypeError('nao e dict')
-        return dado.get('inicio'), dado.get('passo'), dado.get('hora')
+        def _s(v):
+            return v if isinstance(v, str) else None
+        return _s(dado.get('inicio')), _s(dado.get('passo')), _s(dado.get('hora'))
     except FileNotFoundError:
         return None, None, None
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError) as e:
         log.warning('rodada.em_curso ilegivel (%s); ignorado', type(e).__name__)
         return None, None, None
 
