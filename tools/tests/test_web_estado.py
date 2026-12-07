@@ -101,3 +101,41 @@ def test_conteudo_sem_segredo(tmp_path):
     if 'passo' in dado:
         # passo = "tipo site /rotulo" — sem URL completa
         assert dado['passo'].count('/') <= 1
+
+
+# -- fix BSV-72: ler_em_curso robusto (TypeError) -----------------------------------------------
+
+def test_ler_em_curso_lista_retorna_nulos_com_warn(tmp_path, caplog):
+    """JSON de lista (não dict) → (None, None, None) + WARN."""
+    caminho = str(tmp_path / 'rodada.em_curso')
+    with open(caminho, 'w', encoding='utf-8') as f:
+        f.write('[]')
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        resultado = ler_em_curso(caminho)
+    assert resultado == (None, None, None)
+    assert any('ilegivel' in r.getMessage() for r in caplog.records)
+
+
+def test_ler_em_curso_string_retorna_nulos_com_warn(tmp_path, caplog):
+    """JSON de string (não dict) → (None, None, None) + WARN."""
+    caminho = str(tmp_path / 'rodada.em_curso')
+    with open(caminho, 'w', encoding='utf-8') as f:
+        f.write('"x"')
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        resultado = ler_em_curso(caminho)
+    assert resultado == (None, None, None)
+    assert any('ilegivel' in r.getMessage() for r in caplog.records)
+
+
+def test_ler_em_curso_inicio_numero_retorna_nulos_sem_warn(tmp_path, caplog):
+    """`inicio` numérico → sanitizado para None; sem WARN (dict válido)."""
+    caminho = str(tmp_path / 'rodada.em_curso')
+    with open(caminho, 'w', encoding='utf-8') as f:
+        f.write('{"inicio": 123}')
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        inicio, passo, hora = ler_em_curso(caminho)
+    assert inicio is None
+    assert passo is None
+    assert hora is None
+    # dict válido: não emite WARN
+    assert not any('ilegivel' in r.getMessage() for r in caplog.records)

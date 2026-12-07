@@ -384,3 +384,86 @@ def test_complemento_entrada_velha_pulada_sem_request():
     assert r.gravadas == 1
     assert _oferta_url('entrada-velha') not in abrir.urls
     assert _oferta_url('entrada-nova') in abrir.urls
+
+
+# -- fix BSV-72: prazo no _turno_sitemap -----------------------------------------------------------
+
+def _rodar_sm_com_tempo(rotas, tempos, c=None):
+    """rodar_sm com relógio controlado por lista de instantes."""
+    from webapoio.rodada import Rodada
+    tick = iter(tempos)
+    agora_fn = lambda: next(tick, tempos[-1])
+    abrir = AbrirFalso(rotas)
+    http = Http('UA', (0, 0), abrir=abrir, dormir=lambda s: None)
+    b = BancoFalso()
+    r = Rodada(c or cfg_sm(), http, b, agora_fn, {})
+    return r.executar(), r, abrir, b
+
+
+def test_prazo_antes_da_lazy_load_do_sitemap():
+    """Prazo passa antes da carga lazy do sitemap → SM_URL não é requisitada."""
+    from datetime import timedelta
+    agora_base = AGORA
+    prazo_dt = agora_base + timedelta(minutes=25)
+    # tick[0]=__init__; tick[1]=outer-while; tick[2]=inner-for; tick[3]=lazy-load → prazo
+    tempos = [agora_base, agora_base, agora_base, prazo_dt] + [prazo_dt] * 50
+    xml = _sm_xml('fone-sm')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),   # menu vazio → tenta sitemap
+        SM_URL: Resposta(200, xml),
+        _oferta_url('fone-sm'): Resposta(200, _pagina_oferta('fone-sm', 99)),
+    }
+    res, _r, abrir, _ = _rodar_sm_com_tempo(rotas, tempos)
+    assert res.prazo_atingido
+    assert SM_URL not in abrir.urls
+
+
+def test_prazo_no_while_do_sitemap_para_segunda_pagina():
+    """Prazo passa dentro do while do sitemap, entre a 1ª e a 2ª página → 2ª não é requisitada."""
+    from datetime import timedelta
+    # usa AGORA como base para que as ofertas (createdAt=AGORA-30min) não sejam 'futura'
+    agora_base = AGORA
+    prazo_dt = agora_base + timedelta(minutes=25)
+    # 10 ticks de AGORA cobrem: __init__, outer-while×2, lazy-load, while×1, lm-check,
+    # _avaliar, novas_vistas, outer-while×2 da 2ª passagem; tick[10] = prazo → para
+    tempos = [agora_base] * 10 + [prazo_dt] * 50
+    xml = _sm_xml('pg-1', 'pg-2')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('pg-1'): Resposta(200, _pagina_oferta('pg-1', 20)),
+        _oferta_url('pg-2'): Resposta(200, _pagina_oferta('pg-2', 21)),
+    }
+    res, _r, abrir, _banco = _rodar_sm_com_tempo(rotas, tempos)
+    assert res.prazo_atingido
+    # 2ª página não foi requisitada após o prazo
+    assert abrir.urls.count(_oferta_url('pg-2')) == 0
+
+
+def test_prazo_sitemap_preenche_nao_avaliadas():
+    """Prazo no while do sitemap: _preencher_nao_avaliadas_prazo cobre o _sm_menu_obj."""
+    from datetime import timedelta
+    agora_base = AGORA
+    prazo_dt = agora_base + timedelta(minutes=25)
+    # sitemap com 4 entradas; prazo dispara no while da 4ª (após a 3ª ser processada)
+    # ticks 0-12 = AGORA (cobre init + 2 rodadas do executar + lazy + pg-1,pg-2,pg-3)
+    # tick 13 = prazo → dispara no while check da 4ª entrada
+    tempos = [agora_base] * 13 + [prazo_dt] * 50
+    xml = _sm_xml('pg-1', 'pg-2', 'pg-3', 'pg-4')
+    rotas = {
+        PEL: Resposta(200, pagina_pelando([])),
+        SM_URL: Resposta(200, xml),
+        _oferta_url('pg-1'): Resposta(200, _pagina_oferta('pg-1', 61)),
+        _oferta_url('pg-2'): Resposta(200, _pagina_oferta('pg-2', 62)),
+        _oferta_url('pg-3'): Resposta(200, _pagina_oferta('pg-3', 63)),
+        _oferta_url('pg-4'): Resposta(200, _pagina_oferta('pg-4', 64)),
+    }
+    res, _r, abrir, _banco = _rodar_sm_com_tempo(rotas, tempos,
+                                                  c=cfg_sm(meta=10, complemento_max=10))
+    assert res.prazo_atingido
+    # _sm_menu_obj está no resumo e nao_avaliadas foi atribuído (≥ 0)
+    sm_resumo = res.resumo.get(('Pelando', 'sitemap'))
+    assert sm_resumo is not None
+    assert sm_resumo.nao_avaliadas >= 0
+    # pg-4 não foi requisitada
+    assert _oferta_url('pg-4') not in abrir.urls

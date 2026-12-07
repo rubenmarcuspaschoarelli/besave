@@ -82,23 +82,20 @@ def main(argv=None, base=None, fazer_http=None, fazer_banco=None, avisador=None,
     args = p.parse_args(argv)
     base = base or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     agora = agora or _agora
+    cfg = carregar(os.path.join(base, 'conf', 'config.json'))
     if configurar:
         configurar_log(base)
-        try:
-            if carregar(os.path.join(base, 'conf', 'config.json')).get('log_debug'):
-                log.setLevel(logging.DEBUG)
-        except (OSError, ValueError, KeyError):
-            pass
+        if cfg.get('log_debug'):
+            log.setLevel(logging.DEBUG)
     try:
         with Trava(os.path.join(base, 'estado', 'rodada.lock')):
-            return _rodar(args, base, fazer_http, fazer_banco, avisador, agora)
+            return _rodar(args, base, fazer_http, fazer_banco, avisador, agora, cfg)
     except TravaOcupada:
         log.error('outra rodada em andamento (estado/rodada.lock); saindo')
         return SAIDA_TRAVA
 
 
-def _rodar(args, base, fazer_http, fazer_banco, avisador, agora):
-    cfg = carregar(os.path.join(base, 'conf', 'config.json'))
+def _rodar(args, base, fazer_http, fazer_banco, avisador, agora, cfg):
     avisador = avisador or Avisador(cfg)
     caminho_vistas = os.path.join(base, 'estado', 'vistas.json')
     caminho_pausas = os.path.join(base, 'estado', 'pausas.json')
