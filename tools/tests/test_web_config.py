@@ -1,4 +1,5 @@
-"""BSV-66 Saídas 8, 9 e 10: config.json, usuário do banco, agendamento."""
+"""BSV-66 Saídas 8, 9 e 10: config.json, usuário do banco, agendamento.
+BSV-72: prazo_rodada_min, http_total_s, log_debug, db.call_timeout_s, db.conectar_timeout_s."""
 
 import json
 import logging
@@ -8,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from webapoio.config import PADROES, carregar
+from webapoio.config import LIMITE_TAREFA_MIN, PADROES, carregar
 
 WEB = Path(__file__).resolve().parent.parent / 'capture-web-apoio'
 
@@ -61,7 +62,7 @@ def test_padroes_da_spec(tmp_path):
 
 @pytest.mark.parametrize('chave,valor', [
     ('por_menu', 0), ('por_menu', '5'), ('teto_rodada', -1), ('teto_rodada', True), ('pausa_s', [6, 3]),
-    ('pausa_s', [1]), ('idade_max_horas', 0), ('user_agent', ''), ('db', 'x'), ('alerta', []),
+    ('pausa_s', [1]), ('idade_max_horas', 0), ('user_agent', ''), ('alerta', []),
 ])
 def test_chave_invalida_vira_padrao_com_warn(tmp_path, caplog, chave, valor):
     with caplog.at_level(logging.WARNING, logger='captura_web'):
@@ -69,6 +70,15 @@ def test_chave_invalida_vira_padrao_com_warn(tmp_path, caplog, chave, valor):
     padrao = tuple(PADROES[chave]) if chave == 'pausa_s' else PADROES[chave]
     assert cfg[chave] == padrao
     assert any(chave in r.getMessage() for r in caplog.records)
+
+
+def test_db_invalido_vira_padrao_com_warn(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'db': 'x'})
+    # db inválido cai em {} e recebe os timeouts padrão
+    assert cfg['db'].get('call_timeout_s') == 30
+    assert cfg['db'].get('conectar_timeout_s') == 20
+    assert any('db' in r.getMessage() for r in caplog.records)
 
 
 def test_valores_validos_sao_usados(tmp_path):
@@ -92,7 +102,8 @@ def test_menus_fora_do_site_ou_api_ignorados(tmp_path, caplog):
 
 def test_senha_do_ambiente_vence(tmp_path):
     cfg = _cfg(tmp_path, {'db': {'usuario': 'BESAVE_WEB', 'senha': 'do-arquivo'}}, {'BESAVE_WEB_SENHA': 'do-env'})
-    assert cfg['db'] == {'usuario': 'BESAVE_WEB', 'senha': 'do-env'}
+    assert cfg['db']['usuario'] == 'BESAVE_WEB'
+    assert cfg['db']['senha'] == 'do-env'
     cfg = _cfg(tmp_path, {'db': {'senha': 'do-arquivo'}}, {})
     assert cfg['db']['senha'] == 'do-arquivo'
 
@@ -129,6 +140,67 @@ def test_sql_do_usuario():
         'GRANT SELECT ON BESAVE.OFERTA TO BESAVE_WEB;',
     ]
     assert '-- DROP USER BESAVE_WEB CASCADE;' in texto.splitlines()
+
+
+# -- BSV-72: novas chaves e validação cruzada ---------------------------------------------------------
+
+def test_novos_padroes_bsv72(tmp_path):
+    cfg = _cfg(tmp_path, {})
+    assert cfg['prazo_rodada_min'] == 25
+    assert cfg['http_total_s'] == 60
+    assert cfg['log_debug'] is False
+    assert cfg['db']['call_timeout_s'] == 30
+    assert cfg['db']['conectar_timeout_s'] == 20
+
+
+@pytest.mark.parametrize('chave,valor', [
+    ('prazo_rodada_min', 0), ('prazo_rodada_min', '10'), ('prazo_rodada_min', True),
+    ('http_total_s', -1), ('http_total_s', 0), ('http_total_s', 1.5),
+    ('log_debug', 'yes'), ('log_debug', 1),
+])
+def test_novas_chaves_invalidas_viram_padrao_com_warn(tmp_path, caplog, chave, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {chave: valor})
+    assert cfg[chave] == PADROES[chave]
+    assert any(chave in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize('campo,valor', [
+    ('call_timeout_s', 0), ('call_timeout_s', 'x'), ('conectar_timeout_s', -1),
+])
+def test_db_timeout_invalido_vira_padrao_com_warn(tmp_path, caplog, campo, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'db': {campo: valor}})
+    assert cfg['db'][campo] == {'call_timeout_s': 30, 'conectar_timeout_s': 20}[campo]
+    assert any(campo in r.getMessage() for r in caplog.records)
+
+
+def test_soma_acima_do_limite_vira_padrao_com_warn(tmp_path, caplog):
+    # prazo=28 + 60/60=1 → 29 < 30, OK
+    cfg = _cfg(tmp_path, {'prazo_rodada_min': 28, 'http_total_s': 60})
+    assert cfg['prazo_rodada_min'] == 28
+    assert cfg['http_total_s'] == 60
+
+    # prazo=29 + 120/60=2 → 31 >= 30, WARN e padrão
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'prazo_rodada_min': 29, 'http_total_s': 120})
+    assert cfg['prazo_rodada_min'] == PADROES['prazo_rodada_min']
+    assert cfg['http_total_s'] == PADROES['http_total_s']
+    assert any(str(LIMITE_TAREFA_MIN) in r.getMessage() for r in caplog.records)
+
+
+def test_soma_igual_ao_limite_vira_padrao_com_warn(tmp_path, caplog):
+    # prazo=28 + 120/60=2 → 30 >= 30, WARN e padrão
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'prazo_rodada_min': 28, 'http_total_s': 120})
+    assert cfg['prazo_rodada_min'] == PADROES['prazo_rodada_min']
+    assert cfg['http_total_s'] == PADROES['http_total_s']
+
+
+def test_db_timeout_valido_usado(tmp_path):
+    cfg = _cfg(tmp_path, {'db': {'call_timeout_s': 45, 'conectar_timeout_s': 10}})
+    assert cfg['db']['call_timeout_s'] == 45
+    assert cfg['db']['conectar_timeout_s'] == 10
 
 
 def test_nao_importa_outros_robos():

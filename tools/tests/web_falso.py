@@ -104,13 +104,13 @@ class Resposta:
 
 
 class AbrirFalso:
-    """`abrir(req, timeout, seguir)` com respostas por URL; guarda cada requisição."""
+    """`abrir(req, timeout, seguir, deadline)` com respostas por URL; guarda cada requisição."""
 
     def __init__(self, rotas=None):
         self.rotas = dict(rotas or {})
         self.pedidos = []      # (url, headers, timeout, seguir)
 
-    def __call__(self, req, timeout, seguir):
+    def __call__(self, req, timeout, seguir, deadline=None):
         url = req.full_url
         self.pedidos.append((url, dict(req.header_items()), timeout, seguir))
         r = self.rotas.get(url)

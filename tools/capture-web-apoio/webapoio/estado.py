@@ -1,4 +1,4 @@
-"""Estado local (`estado/vistas.json`, `estado/pausas.json`) e trava de rodada única (BSV-66/BSV-70)."""
+"""Estado local (`estado/vistas.json`, `estado/pausas.json`, `estado/rodada.em_curso`) e trava (BSV-66/BSV-70/BSV-72)."""
 
 import json
 import logging
@@ -75,6 +75,56 @@ def gravar_pausas(caminho, pausas):
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(dado, f, ensure_ascii=False, indent=0, sort_keys=True)
     os.replace(tmp, caminho)
+
+
+def criar_em_curso(caminho, agora_brt):
+    """Cria `rodada.em_curso` com `{"inicio": "<iso-brt>"}` (gravação atômica)."""
+    os.makedirs(os.path.dirname(caminho) or '.', exist_ok=True)
+    dado = {'inicio': agora_brt}
+    tmp = caminho + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(dado, f, ensure_ascii=False)
+    os.replace(tmp, caminho)
+
+
+def atualizar_em_curso(caminho, passo, agora_brt):
+    """Regrava `rodada.em_curso` com `inicio`, `passo` e `hora` (gravação atômica)."""
+    try:
+        with open(caminho, encoding='utf-8') as f:
+            dado = json.load(f)
+        inicio = dado.get('inicio', agora_brt)
+    except (OSError, ValueError):
+        inicio = agora_brt
+    novo = {'inicio': inicio, 'passo': passo, 'hora': agora_brt}
+    tmp = caminho + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(novo, f, ensure_ascii=False)
+    os.replace(tmp, caminho)
+
+
+def apagar_em_curso(caminho):
+    """Apaga `rodada.em_curso`; ignora FileNotFoundError."""
+    try:
+        os.remove(caminho)
+    except FileNotFoundError:
+        pass
+
+
+def ler_em_curso(caminho):
+    """Lê `rodada.em_curso`; retorna (inicio, passo, hora) ou (None, None, None) se ausente/ilegível + WARN."""
+    try:
+        with open(caminho, encoding='utf-8') as f:
+            dado = json.load(f)
+        if not isinstance(dado, dict):
+            raise TypeError('nao e dict')
+        def _s(v):
+            return v if isinstance(v, str) else None
+        return _s(dado.get('inicio')), _s(dado.get('passo')), _s(dado.get('hora'))
+    except FileNotFoundError:
+        return None, None, None
+    except (OSError, ValueError, TypeError) as e:
+        log.warning('rodada.em_curso ilegivel (%s); ignorado', type(e).__name__)
+        return None, None, None
 
 
 class TravaOcupada(Exception):

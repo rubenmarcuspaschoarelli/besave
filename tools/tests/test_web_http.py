@@ -1,5 +1,7 @@
-"""BSV-66 Saída 1: requisição (cabeçalhos, pausa, repetição, 403/429, sem redirect)."""
+"""BSV-66 Saída 1: requisição (cabeçalhos, pausa, repetição, 403/429, sem redirect).
+BSV-72: http_total_s, deadline por requisição."""
 
+import time
 import urllib.error
 import urllib.request
 
@@ -11,10 +13,11 @@ from webapoio.http import Bloqueado, Http, SemResposta
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0'
 
 
-def _http(rotas, pausas=None):
+def _http(rotas, pausas=None, http_total_s=60):
     abrir = AbrirFalso(rotas)
     dormidas = [] if pausas is None else pausas
-    h = Http(UA, (3, 6), abrir=abrir, dormir=dormidas.append, sortear=lambda a, b: (a, b))
+    h = Http(UA, (3, 6), abrir=abrir, dormir=dormidas.append, sortear=lambda a, b: (a, b),
+             http_total_s=http_total_s)
     return h, abrir, dormidas
 
 
@@ -104,7 +107,110 @@ def test_abrir_urllib_sem_redirect_sem_cookies(monkeypatch):
 
 def test_request_padrao_sem_accept_encoding():
     capturado = []
-    h = Http(UA, (0, 0), abrir=lambda req, t, s: capturado.append(req) or (200, {}, b''), dormir=lambda s: None)
+    h = Http(UA, (0, 0), abrir=lambda req, t, s, d=None: capturado.append(req) or (200, {}, b''),
+             dormir=lambda s: None)
     h.get('https://x.com.br/a')
     nomes = {k.lower() for k, _ in capturado[0].header_items()}
     assert 'accept-encoding' not in nomes and 'cookie' not in nomes
+
+
+# -- BSV-72: http_total_s, deadline -------------------------------------------------------------------
+
+class AbrirLento:
+    """Simula resposta que chega lentamente: leva `demora_s` segundos por chamada."""
+    def __init__(self, demora_s, dormir=time.sleep):
+        self.demora_s = demora_s
+        self.dormir = dormir
+        self.chamadas = 0
+
+    def __call__(self, req, timeout, seguir, deadline=None):
+        self.chamadas += 1
+        self.dormir(self.demora_s)
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError('http_total_s excedido')
+        return 200, {}, b'ok'
+
+
+def test_corpo_rapido_retornado_inteiro():
+    """Requisição dentro do prazo → retorna o corpo completo."""
+    h, _abrir, _ = _http({'https://x.com.br/a': Resposta(200, 'tudo ok')}, http_total_s=60)
+    assert h.get('https://x.com.br/a') == 'tudo ok'
+
+
+def test_corpo_lento_alem_do_prazo_sem_resposta():
+    """Corpo que demora mais que http_total_s → SemResposta após uma repetição."""
+    dormidos = []
+
+    class AbrirDeadlineForcado:
+        """Simula deadline expirado: só levanta TimeoutError quando deadline não é None."""
+        def __init__(self):
+            self.chamadas = 0
+
+        def __call__(self, req, timeout, seguir, deadline=None):
+            self.chamadas += 1
+            if deadline is None:
+                return 200, {}, b'ok'
+            raise TimeoutError('http_total_s excedido (simul)')
+
+    abrir = AbrirDeadlineForcado()
+    h = Http(UA, (0, 0), abrir=abrir, dormir=dormidos.append, sortear=lambda a, b: 0, http_total_s=1)
+    with pytest.raises(SemResposta):
+        h.get('https://x.com.br/a')
+    assert abrir.chamadas == 2  # uma tentativa + uma repetição
+
+
+def test_abrir_urllib_lento_levanta_timeout_quando_deadline_passou():
+    """abrir_urllib: leitura em blocos levanta TimeoutError quando deadline já passou."""
+    import urllib.request
+
+    class FakeResponse:
+        status = 200
+
+        def __init__(self): self.headers = {}
+
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+        def read(self, n):
+            return b'x' * n  # corpo infinito simulado
+
+    deadline_passado = time.monotonic() - 1  # deadline já expirado
+    req = urllib.request.Request('https://x.com.br/a',
+                                 headers={'User-agent': UA, 'Accept-language': 'pt-BR'})
+
+    # Monkeypatching: faz build_opener retornar um opener que fornece o FakeResponse
+    class FakeOpener:
+        def open(self, req, timeout):
+            return FakeResponse()
+
+    from unittest import mock
+    with mock.patch('urllib.request.build_opener', return_value=FakeOpener()), \
+            pytest.raises(TimeoutError):
+        mod.abrir_urllib(req, 20, True, deadline=deadline_passado)
+
+
+def test_deadline_passado_ao_abrir_urllib_sem_leitura():
+    """Deadline passado antes de ler o corpo → levanta TimeoutError no primeiro bloco."""
+    import urllib.request
+    from unittest import mock
+
+    class SlowResponse:
+        status = 200
+
+        def __init__(self): self.headers: dict = {}
+
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+        def read(self, n):
+            return b'dado'  # retorna imediatamente, mas deadline já passou
+
+    class FakeOpener:
+        def open(self, req, timeout):
+            return SlowResponse()
+
+    with mock.patch('urllib.request.build_opener', return_value=FakeOpener()):
+        req = urllib.request.Request('https://x.com.br/a',
+                                     headers={'User-agent': UA, 'Accept-language': 'pt-BR'})
+        with pytest.raises(TimeoutError):
+            mod.abrir_urllib(req, 20, True, deadline=time.monotonic() - 1)

@@ -47,10 +47,16 @@ _ERROS_CONEXAO = re.compile(
     r"ORA-0(?:3113|3114|3135|3136|1012|2396|0028)|"
     r"ORA-01033|ORA-01034|ORA-12(?:170|514|537|541|543|571)"
 )
+# Timeout de chamada Oracle (DPY-4024 thin, DPI-1067 thick).
+_ERROS_TIMEOUT = re.compile(r"DPY-4024|DPI-1067")
 
 
 class BancoFora(Exception):
     pass
+
+
+class BancoTimeout(Exception):
+    """Timeout de `call_timeout` numa chamada Oracle (conexão fechada; gravar não repete)."""
 
 
 class ErroDado(Exception):
@@ -59,6 +65,10 @@ class ErroDado(Exception):
 
 def erro_conexao(exc):
     return bool(_ERROS_CONEXAO.search(str(exc)))
+
+
+def _timeout_banco(exc):
+    return bool(_ERROS_TIMEOUT.search(str(exc)))
 
 
 _client_iniciado = False
@@ -82,6 +92,10 @@ def conectar_oracle(cfg):
         extra = {'config_dir': cfg_dir, 'wallet_location': cfg_dir}
         if cfg.get('wallet_senha'):
             extra['wallet_password'] = cfg['wallet_senha']
+    if modo != 'thick':
+        # thin suporta tcp_connect_timeout; thick usa SQLNET.OUTBOUND_CONNECT_TIMEOUT no sqlnet.ora
+        timeout_conn = int(cfg.get('conectar_timeout_s') or 20)
+        extra['tcp_connect_timeout'] = timeout_conn
     dsn = (cfg.get('dsn') or '').strip()
     if not dsn:
         dsn = oracledb.makedsn((cfg.get('host') or 'LOCALHOST').strip(), int(cfg.get('porta') or 1521),
@@ -108,6 +122,8 @@ class Banco:
         for tentativa in range(2):
             try:
                 self.conn = self._conectar()
+                call_timeout_ms = int(self.cfg.get('call_timeout_s') or 30) * 1000
+                self.conn.call_timeout = call_timeout_ms
                 return True
             except Exception as e:  # noqa: BLE001
                 # Só o tipo e o código: a mensagem do driver pode trazer o DSN.
@@ -125,14 +141,23 @@ class Banco:
                 log.debug('close falhou (%s)', type(e).__name__)
             self.conn = None
 
-    def _executar(self, fazer):
-        """Roda `fazer(conn)`; erro de conexão -> reconecta e repete uma vez; de novo -> BancoFora."""
+    def _executar(self, fazer, nao_repetir_timeout=False):
+        """Roda `fazer(conn)`; timeout/conexão -> reconecta e repete; timeout com nao_repetir -> BancoTimeout."""
         for tentativa in range(2):
             if self.conn is None and not self.abrir():
                 raise BancoFora('sem conexão')
             try:
                 return fazer(self.conn)
             except Exception as e:
+                if _timeout_banco(e):
+                    log.warning('timeout oracle (%s); fechando conexao', _codigo(e))
+                    self.fechar()
+                    if nao_repetir_timeout:
+                        raise BancoTimeout(_codigo(e)) from e
+                    # ja_vista: reconecta e tenta mais uma vez
+                    if tentativa == 1:
+                        raise BancoFora(_codigo(e)) from e
+                    continue
                 if not erro_conexao(e):
                     raise ErroDado(_codigo(e)) from e
                 log.warning('conexao perdida (%s); reconectando', _codigo(e))
@@ -171,7 +196,7 @@ class Banco:
         return None
 
     def gravar(self, linha):
-        """INSERT + COMMIT; devolve o ID_OFERTA gerado pela trigger."""
+        """INSERT + COMMIT; devolve o ID_OFERTA gerado pela trigger. Timeout -> BancoTimeout (sem retry)."""
         def fazer(conn):
             cur = conn.cursor()
             try:
@@ -185,7 +210,7 @@ class Banco:
                 valor = valor[0] if valor else None
             return int(valor) if valor is not None else None
 
-        return self._executar(fazer)
+        return self._executar(fazer, nao_repetir_timeout=True)
 
 
 def _codigo(e):

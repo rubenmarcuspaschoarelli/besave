@@ -1,9 +1,10 @@
-"""BSV-66 Saídas 5 e 6: SQL de "já vista", INSERT inteiro (SQL e binds) e reconexão."""
+"""BSV-66 Saídas 5 e 6: SQL de "já vista", INSERT inteiro (SQL e binds) e reconexão.
+BSV-72: call_timeout, timeout de ja_vista e gravar, BancoTimeout."""
 
 from decimal import Decimal
 
 import pytest
-from webapoio.banco import Banco, BancoFora, ErroDado, normalizar_titulo
+from webapoio.banco import Banco, BancoFora, BancoTimeout, ErroDado, normalizar_titulo
 
 AGORA_BRT = "CAST(SYSTIMESTAMP AT TIME ZONE '-03:00' AS DATE)"
 
@@ -51,6 +52,7 @@ class Cursor:
         return Var(self.conn.proximo_id)
 
     def execute(self, sql, binds):
+        self.conn.n_execute += 1
         if self.conn.falhas:
             raise self.conn.falhas.pop(0)
         self.conn.executados.append((sql, binds))
@@ -67,9 +69,11 @@ class Conn:
         self.falhas = list(falhas or [])
         self.linhas = linhas or []
         self.executados = []
+        self.n_execute = 0  # contagem total de chamadas a execute (inclusive as que levantam)
         self.commits = 0
         self.proximo_id = 5001
         self.fechada = False
+        self.call_timeout = None  # setado por Banco.abrir()
 
     def cursor(self):
         return Cursor(self)
@@ -81,7 +85,7 @@ class Conn:
         self.fechada = True
 
 
-def _banco(conns):
+def _banco(conns, cfg=None):
     fila = list(conns)
 
     def conectar():
@@ -89,7 +93,7 @@ def _banco(conns):
         if isinstance(c, Exception):
             raise c
         return c
-    b = Banco({}, conectar=conectar, dormir=lambda s: None)
+    b = Banco(cfg or {}, conectar=conectar, dormir=lambda s: None)
     return b
 
 
@@ -187,3 +191,59 @@ def test_erro_de_dado_nao_reconecta():
 def test_abrir_falha_duas_vezes():
     b = _banco([Exception('ORA-12541: no listener'), Exception('ORA-12541: no listener')])
     assert b.abrir() is False
+
+
+# -- BSV-72: call_timeout e timeouts de banco -------------------------------------------------
+
+def test_call_timeout_aplicado_em_ms():
+    conn = Conn()
+    b = _banco([conn], cfg={'call_timeout_s': 45})
+    assert b.abrir()
+    assert conn.call_timeout == 45_000
+
+
+def test_call_timeout_padrao_30s():
+    conn = Conn()
+    b = _banco([conn])  # cfg vazio → padrão 30 s
+    assert b.abrir()
+    assert conn.call_timeout == 30_000
+
+
+def test_ja_vista_timeout_reconecta_e_repete():
+    conn1 = Conn(falhas=[Exception('DPY-4024: call timeout')])
+    conn2 = Conn()
+    b = _banco([conn1, conn2])
+    b.abrir()
+    assert b.ja_vista('B0', Decimal(10), 'AMAZON', 't') is None
+    assert conn1.fechada
+    assert len(conn2.executados) == 1
+
+
+def test_ja_vista_dois_timeouts_banco_fora():
+    b = _banco([Conn(falhas=[Exception('DPY-4024: call timeout')]),
+                Conn(falhas=[Exception('DPI-1067: call timeout')])])
+    b.abrir()
+    with pytest.raises(BancoFora):
+        b.ja_vista('B0', Decimal(10), 'AMAZON', 't')
+
+
+def test_gravar_timeout_nao_repete_insert():
+    conn = Conn(falhas=[Exception('DPI-1067: call timeout exceeded')])
+    nova = Conn()
+    b = _banco([conn, nova])
+    b.abrir()
+    with pytest.raises(BancoTimeout):
+        b.gravar(LINHA)
+    # execute chamado exatamente uma vez (sem retry no INSERT)
+    assert conn.n_execute == 1
+    assert nova.n_execute == 0  # nenhuma segunda tentativa na nova conexão
+    assert conn.fechada
+
+
+def test_gravar_timeout_thin_nao_repete_insert():
+    conn = Conn(falhas=[Exception('DPY-4024: call timeout exceeded')])
+    b = _banco([conn])
+    b.abrir()
+    with pytest.raises(BancoTimeout):
+        b.gravar(LINHA)
+    assert conn.n_execute == 1
