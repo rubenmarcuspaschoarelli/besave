@@ -354,15 +354,16 @@ def _adaptar_linhas(linhas):
     return linhas
 
 
-def _ler_pendentes(db, ultimo_id, limite, adiados=None):
+def _ler_pendentes(db, ultimo_id, limite, adiados=None, manual_primeiro=False):
     """Le a fila pendente ja adaptada, tirando os IDs adiados nesta execucao."""
-    linhas = _adaptar_linhas(db.ler_fila(ultimo_id=ultimo_id, limite=limite))
+    linhas = _adaptar_linhas(db.ler_fila(ultimo_id=ultimo_id, limite=limite,
+                                         manual_primeiro=manual_primeiro))
     if adiados:
         linhas = [l for l in linhas if l.get('ID_OFERTA') not in adiados]
     return linhas
 
 
-def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados):
+def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados, manual_primeiro=False):
     """Como _ler_pendentes, mas sobrevive a uma queda da conexao.
 
     Ligado por horas, a sessao Oracle pode morrer por ociosidade (ORA-03113 e
@@ -371,7 +372,7 @@ def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados):
     varredura, em vez de derrubar o programa.
     """
     try:
-        return _ler_pendentes(db, ultimo_id, limite, adiados)
+        return _ler_pendentes(db, ultimo_id, limite, adiados, manual_primeiro)
     except Exception as e:  # noqa: BLE001
         print(f'[monitor] falha ao ler a fila: {e}')
     print('[monitor] reconectando ao Oracle...')
@@ -382,7 +383,7 @@ def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados):
     if not db.conectar():
         return None
     try:
-        return _ler_pendentes(db, ultimo_id, limite, adiados)
+        return _ler_pendentes(db, ultimo_id, limite, adiados, manual_primeiro)
     except Exception as e:  # noqa: BLE001
         print(f'[monitor] fila ainda inacessivel: {e}')
         return None
@@ -622,7 +623,8 @@ def _capturar_shopee_api(config, url, captura, img_root):
     return campos, 'ok', ''
 
 
-def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, pausa=None, redir=None):
+def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, pausa=None, redir=None,
+                    cache_lojas=None, _ritmo=None):
     """Captura cada linha do lote e devolve (out_rows, gravadas, com_erro).
 
     `adiados` (set, usado pelo monitor): recebe os IDs que continuam pendentes
@@ -630,6 +632,8 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
     `pausa` (core/bloqueio.PausaLojas): lojas em pausa por bloqueios seguidos;
     o monitor passa a mesma entre os lotes.
     `redir` (core/redirecionamento.Config): encurtadores resolvidos pelo proxy; None = le do config.json.
+    `cache_lojas` (dict): id_oferta -> loja resolvida; prevenido redirect duplicado (BSV-73).
+    `_ritmo` (dict): acumulador de metricas por hora; atualizado in-place (BSV-73).
     """
     if pausa is None:
         pausa = _pausa_padrao()
@@ -689,6 +693,10 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
             cron.marcar('redir')
             loja = registry.resolver_loja(url)
             out['loja'] = loja or ''
+            if cache_lojas is not None and loja:
+                _id_cache = row.get('ID_OFERTA')
+                if _id_cache is not None:
+                    cache_lojas[_id_cache] = loja
         if url and loja is None and status_pre is None:
             # Pode ser uma pagina-ponte de divulgador: a oferta esta la, mas
             # quem vende e outra loja. A URL de origem continua em out['url'].
@@ -900,6 +908,8 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
                 ok, erro = db.atualizar_captura(id_oferta, out, ativo=ativo)
                 if ok:
                     gravadas += 1
+                    if _ritmo is not None:
+                        _ritmo['gravadas'] = _ritmo.get('gravadas', 0) + 1
                     status_db = ' | oracle=ok'
                     # (O ponteiro avanca no fim deste bloco, depois da publicacao:
                     # linha nao publicada por falta de conexao o trava, BSV-52.)
@@ -1001,6 +1011,8 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
                         elif (erro_oferta or '').startswith(duplicidade.PREFIXO):
                             # Repostagem nas ultimas 24 h (core/duplicidade.py).
                             status_db += f' | oferta={erro_oferta}'
+                            if _ritmo is not None:
+                                _ritmo['duplicadas'] = _ritmo.get('duplicadas', 0) + 1
                         elif erro_oferta == validade.MOTIVO:
                             # DT_OFERTA alem da validade (core/validade.py).
                             status_db += f' | oferta={erro_oferta}'
@@ -1045,6 +1057,8 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
                     id_oferta, out['status_captura'], out['url_final'], ativo=ativo)
                 if ok:
                     com_erro += 1
+                    if _ritmo is not None:
+                        _ritmo['erro'] = _ritmo.get('erro', 0) + 1
                     status_db = ' | oracle=erro(9)'
                 else:
                     status_db = ' | oracle=FALHOU'
@@ -1063,6 +1077,8 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
 
         cron.marcar('db')
         tempos.setdefault(out['loja'], []).append(cron)
+        if _ritmo is not None and out.get('loja'):
+            _ritmo.setdefault('tempos', {}).setdefault(out['loja'], []).append(cron)
 
         out_rows.append(out)
         batimento.bater_linha(out['status_captura'])  # BSV-57: linha concluida = progresso
@@ -1147,17 +1163,58 @@ def _varrer_validade(db):
         print(f'[validade] falhou: {e}')
 
 
-def _sem_lojas_em_pausa(rows, pausa, redir=None):
-    """Tira do lote as linhas de loja (ou dominio de redirecionamento) em pausa (ficam '0'), para o
-    monitor nao reler a fila na hora quando so elas sobram. Devolve (linhas, retidas)."""
+def _idade_mais_antiga(rows, agora=None):
+    """Minutos de atraso da pendente mais antiga em `rows` (DT_CAPTACAO, BSV-73)."""
+    if not rows:
+        return 0.0
+    agora = agora or datetime.now()
+    return max(
+        ((agora - r['DT_CAPTACAO']).total_seconds() / 60
+         for r in rows if r.get('DT_CAPTACAO') is not None),
+        default=0.0)
+
+
+def _imprimir_ritmo(ritmo):
+    """Linha [ritmo] HH:00-HH:59 ao virar a hora (BSV-73)."""
+    hora = ritmo.get('hora', 0)
+    grav = ritmo.get('gravadas', 0)
+    dup = ritmo.get('duplicadas', 0)
+    err = ritmo.get('erro', 0)
+    P = grav + err
+    A = grav - dup
+    tempos = ritmo.get('tempos', {})
+    partes = []
+    for loja in sorted(tempos):
+        crons = tempos[loja]
+        if crons:
+            media_s = round(sum(c.total for c in crons) / len(crons))
+            partes.append(f'{loja} {media_s}s')
+    media = (', media por loja: ' + ', '.join(partes)) if partes else ''
+    print(f'[ritmo] {hora:02d}:00-{hora:02d}:59: '
+          f'processadas {P} (ok {A}, erro {err}, duplicadas {dup}), '
+          f'retidas {ritmo.get("retidas", 0)}, '
+          f'pendentes {ritmo.get("pendentes_snapshot", 0)}, '
+          f'mais antiga {int(ritmo.get("mais_antiga_min_snapshot", 0))} min'
+          f'{media}.')
+
+
+def _sem_lojas_em_pausa(rows, pausa, redir=None, cache_lojas=None):
+    """Tira do lote as linhas de loja em pausa, usando loja resolvida do cache (BSV-73).
+    Devolve (linhas_que_ficam, {loja: count})."""
     ficam = []
+    retidas = {}
     for r in rows:
-        loja = _chave_pausa((r.get('url') or '').strip(), redir)
+        id_oferta = r.get('ID_OFERTA')
+        loja = (cache_lojas.get(id_oferta)
+                if cache_lojas is not None and id_oferta is not None else None)
+        if loja is None:
+            loja = _chave_pausa((r.get('url') or '').strip(), redir)
         if loja and pausa.em_pausa(loja):
-            pausa.reter(loja, r.get('ID_OFERTA'))
+            pausa.reter(loja, id_oferta)
+            retidas[loja] = retidas.get(loja, 0) + 1
         else:
             ficam.append(r)
-    return ficam, len(rows) - len(ficam)
+    return ficam, retidas
 
 
 def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=None, sessao=None):
@@ -1200,8 +1257,28 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
     pausa = _pausa_padrao()
     redir = _redir_padrao()
     print(redirecionamento.descrever(redir))
+    cache_lojas = {}  # id_oferta -> loja resolvida; evita redirect repetido (BSV-73)
+    alerta_min = estado.ler_atraso_alerta_min()
+    lembrete_min = estado.ler_atraso_lembrete_min()
+    avisador_atraso = alerta.Avisador(estado._ler_config())
+    atraso_alertado = False
+    atraso_desde = None
+    atraso_alertado_em = None
+    ritmo_atual = {'hora': datetime.now().hour, 'gravadas': 0, 'duplicadas': 0,
+                   'erro': 0, 'retidas': 0, 'tempos': {},
+                   'pendentes_snapshot': 0, 'mais_antiga_min_snapshot': 0.0}
     try:
         while True:
+            # Virada de hora: imprime ritmo de cada hora passada e reinicia (BSV-73).
+            # Horas puladas (lote longo, janela noturna) saem com processadas 0.
+            agora = datetime.now()
+            hora_agora = agora.hour
+            while ritmo_atual['hora'] != hora_agora:
+                _imprimir_ritmo(ritmo_atual)
+                prox = (ritmo_atual['hora'] + 1) % 24
+                ritmo_atual = {'hora': prox, 'gravadas': 0, 'duplicadas': 0,
+                               'erro': 0, 'retidas': 0, 'tempos': {},
+                               'pendentes_snapshot': 0, 'mais_antiga_min_snapshot': 0.0}
             # Relido a cada volta: incluir um dominio nao exige reiniciar o robo.
             novo = _redir_padrao()
             if novo != redir:
@@ -1216,16 +1293,57 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 batimento.bater('validade')  # a varredura de validade e trabalho e pode demorar (BSV-57)
                 _varrer_validade(db)
                 ult_validade = time.monotonic()
-            rows = _ler_pendentes_resiliente(db, ultimo_id, args.limite, adiados)
+            rows = _ler_pendentes_resiliente(db, ultimo_id, args.limite, adiados,
+                                              manual_primeiro=True)
             if rows is None:  # banco fora do ar: tenta na proxima varredura
                 print(f'[monitor] nova tentativa em {espera_s() / 60:g} min.')
                 dormir()
                 continue
-            rows, retidas = _sem_lojas_em_pausa(rows, pausa, redir)
+            rows, retidas = _sem_lojas_em_pausa(rows, pausa, redir, cache_lojas)
+            total_retidas = sum(retidas.values())
+            ritmo_atual['retidas'] = total_retidas
+            agora = datetime.now()
+            idade_min = _idade_mais_antiga(rows, agora)
+            ritmo_atual['pendentes_snapshot'] = len(rows)
+            ritmo_atual['mais_antiga_min_snapshot'] = idade_min
+            if retidas:
+                partes_ret = ', '.join(
+                    f'{pausa.nome(loja) or loja}: {cnt}'
+                    for loja, cnt in sorted(retidas.items()))
+                print(f'[monitor] {total_retidas} linha(s) retida(s) de loja em pausa ({partes_ret}).')
+            # Aviso de fila atrasada: mede a pendente mais antiga fora das retidas (BSV-73).
+            em_janela_agora = janela_mod.dentro(janela, agora)
+            if em_janela_agora and atraso_alertado:
+                atraso_alertado = False
+                atraso_desde = None
+                atraso_alertado_em = None
+            elif not em_janela_agora:
+                if rows and idade_min >= alerta_min:
+                    P_hora = ritmo_atual.get('gravadas', 0) + ritmo_atual.get('erro', 0)
+                    R_hora = ritmo_atual.get('retidas', 0)
+                    h_id = int(idade_min) // 60
+                    m_id = int(idade_min) % 60
+                    texto_atraso = (f'Robo das lojas: fila atrasada: {len(rows)} pendente(s), '
+                                    f'a mais antiga ha {h_id} h {m_id:02d} min. '
+                                    f'Ritmo da ultima hora: {P_hora} processada(s). '
+                                    f'Retidas por pausa: {R_hora}.')
+                    if not atraso_alertado:
+                        atraso_alertado = True
+                        atraso_desde = agora
+                        atraso_alertado_em = agora
+                        avisador_atraso.avisar(texto_atraso)
+                    elif (agora - atraso_alertado_em).total_seconds() / 60 >= lembrete_min:
+                        atraso_alertado_em = agora
+                        avisador_atraso.avisar(texto_atraso)
+                elif atraso_alertado:
+                    duracao = (agora - atraso_desde).total_seconds() / 60
+                    atraso_alertado = False
+                    atraso_desde = None
+                    atraso_alertado_em = None
+                    avisador_atraso.avisar(
+                        f'Robo das lojas: fila em dia (ficou atrasada ~{round(duracao)} min).')
             if not rows:
-                print(f'[{datetime.now():%H:%M:%S}] fila vazia'
-                      + (f' ({retidas} linha(s) de loja em pausa)' if retidas else '')
-                      + f'; proxima leitura em {espera_s() / 60:g} min.')
+                print(f'[{datetime.now():%H:%M:%S}] fila vazia; proxima leitura em {espera_s() / 60:g} min.')
                 dormir()
                 continue
 
@@ -1238,7 +1356,8 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 sessao.page = _nova_page(sessao.context)
 
             out_rows, gravadas, com_erro = _processar_lote(
-                sessao.page, rows, db, True, img_root, adiados, pausa, redir)
+                sessao.page, rows, db, True, img_root, adiados, pausa, redir,
+                cache_lojas=cache_lojas, _ritmo=ritmo_atual)
             if NAV.pendente:  # lote parado por navegador: recupera antes da proxima linha (BSV-65)
                 _recuperar_navegador(sessao)
             total_grav += gravadas

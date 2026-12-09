@@ -155,7 +155,10 @@ def _monitorar(lojas, monkeypatch, agora, filas, retidas=0, uptime=UPTIME_ALTO):
     monkeypatch.setattr(lojas, "_processar_lote", lambda *a, **k: ([], 0, 0))
     monkeypatch.setattr(lojas, "_gravar_csv", lambda *a, **k: None)
     monkeypatch.setattr(lojas, "_resumo_oracle", lambda *a, **k: None)
-    monkeypatch.setattr(lojas, "_sem_lojas_em_pausa", lambda rows, pausa, redir: ([] if retidas else rows, retidas))
+    monkeypatch.setattr(lojas, "_sem_lojas_em_pausa",
+                        lambda rows, pausa, redir, cache_lojas=None: (
+                            [] if retidas else rows,
+                            {"_pausa": retidas} if retidas else {}))
     lojas._monitorar(None, Pagina(), None, argparse.Namespace(desde=None, limite=0), [], None, 3,
                      janela_mod.ler_janela(CFG_JANELA))
     return pausas
