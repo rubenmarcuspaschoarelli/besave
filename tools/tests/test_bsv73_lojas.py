@@ -716,3 +716,64 @@ def test_bsv73_s3_janela_noturna_sem_aviso(lojas, monkeypatch):
     rows = [_row_com_dt(1, agora, 90)]
     avisos = _monitorar_s3(lojas, monkeypatch, [(agora, rows)], janela=janela)
     assert avisos == [], "dentro da janela noturna não deve enviar alerta de atraso"
+
+
+# ---------------------------------------------------------------------------
+# BSV-73 M6 — ritmo_atual['retidas'] é snapshot, não soma acumulada
+# ---------------------------------------------------------------------------
+
+def test_bsv73_m6_retidas_snapshot_nao_acumulada(lojas, monkeypatch):
+    """2 varreduras na mesma hora com 2 retidas cada: [ritmo] mostra retidas 2, não 4."""
+    ritmos_impressos = []
+
+    # Captura o ritmo passado para _imprimir_ritmo na virada de hora
+    monkeypatch.setattr(lojas, "_imprimir_ritmo",
+                        lambda r: ritmos_impressos.append(dict(r)))
+
+    idx = [0]
+    # hora 10: 2 varreduras com 2 retidas cada; hora 11: encerra
+    agoras = [
+        datetime(2026, 12, 9, 10, 0),
+        datetime(2026, 12, 9, 10, 30),
+        datetime(2026, 12, 9, 11, 0),  # virada de hora → imprime ritmo hora 10
+    ]
+
+    class Rel(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            i = min(idx[0], len(agoras) - 1)
+            return agoras[i]
+
+    def ler_pendentes_falso(*a, **k):
+        i = idx[0]
+        idx[0] += 1
+        if i >= len(agoras) - 1:
+            raise KeyboardInterrupt
+        return []
+
+    def sem_lojas_falso(rows, pausa, redir, cache_lojas=None):
+        # horas 10: todas retidas (2 por varredura)
+        return [], {"mercadolivre": 2}
+
+    monkeypatch.setattr(lojas, "datetime", Rel)
+    monkeypatch.setattr(lojas, "_ler_pendentes_resiliente", ler_pendentes_falso)
+    monkeypatch.setattr(lojas, "_sem_lojas_em_pausa", sem_lojas_falso)
+    monkeypatch.setattr(lojas, "_processar_lote", lambda *a, **k: ([], 0, 0))
+    monkeypatch.setattr(lojas, "_gravar_csv", lambda *a, **k: None)
+    monkeypatch.setattr(lojas, "_resumo_oracle", lambda *a, **k: None)
+    monkeypatch.setattr(lojas, "_varrer_validade", lambda *a: None)
+    monkeypatch.setattr(lojas, "_esperar", lambda s: None)
+    monkeypatch.setattr(lojas, "_recuperar_publicacoes", lambda *a: None)
+    monkeypatch.setattr(lojas.alerta, "Avisador", lambda cfg: type(
+        "A", (), {"avisar": lambda self, t: None})())
+    monkeypatch.setattr(lojas.estado, "ler_atraso_alerta_min", lambda *a, **k: 60.0)
+    monkeypatch.setattr(lojas.estado, "ler_atraso_lembrete_min", lambda *a, **k: 120.0)
+
+    lojas._monitorar(None, _Pagina(), None,
+                     argparse.Namespace(desde=None, limite=0),
+                     [], None, 3, None)
+
+    assert ritmos_impressos, "deve haver pelo menos um ritmo impresso na virada de hora"
+    assert ritmos_impressos[0]["retidas"] == 2, (
+        f"retidas deve ser snapshot (2), não acumulada. Obtido: {ritmos_impressos[0]['retidas']}"
+    )
