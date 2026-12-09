@@ -184,6 +184,24 @@ def test_bsv73_s3_ler_lembrete_min_bool_invalido(cfg_path, capsys):
     assert "WARN" in capsys.readouterr().out
 
 
+def test_bsv73_s3_ler_alerta_min_zero_invalido(cfg_path, capsys):
+    """valor=0 e considerado invalido (spec: deve ser > 0)."""
+    p = _gravar_cfg(cfg_path, {"atraso_alerta_min": 0})
+    from core import estado
+    result = estado.ler_atraso_alerta_min(caminho=p)
+    assert result == 60
+    assert "WARN" in capsys.readouterr().out
+
+
+def test_bsv73_s3_ler_lembrete_min_zero_invalido(cfg_path, capsys):
+    """valor=0 e considerado invalido (spec: deve ser > 0)."""
+    p = _gravar_cfg(cfg_path, {"atraso_lembrete_min": 0})
+    from core import estado
+    result = estado.ler_atraso_lembrete_min(caminho=p)
+    assert result == 120
+    assert "WARN" in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------------------
 # BSV-73 S4 — _idade_mais_antiga
 # ---------------------------------------------------------------------------
