@@ -225,3 +225,29 @@ def adicionar_publicacao_pendente(id_oferta, caminho=CONFIG_PATH):
     pend = ler_publicacao_pendente(caminho)
     if int(id_oferta) not in pend:
         gravar_publicacao_pendente(pend + [int(id_oferta)], caminho)
+
+
+def ler_atraso_alerta_min(caminho=CONFIG_PATH, padrao=60):
+    """Minutos de atraso da fila para disparar aviso (BSV-73): "monitor.atraso_alerta_min".
+    Ausente/invalido = padrao (60). Deve ser > 0."""
+    monitor = _ler_config(caminho).get('monitor') or {}
+    if not isinstance(monitor, dict) or 'atraso_alerta_min' not in monitor:
+        return padrao
+    valor = monitor.get('atraso_alerta_min')
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool) and valor > 0:
+        return float(valor)
+    print(f'[WARN] monitor.atraso_alerta_min invalido ({valor!r}); usando {padrao:g} min.')
+    return padrao
+
+
+def ler_atraso_lembrete_min(caminho=CONFIG_PATH, padrao=120):
+    """Minutos entre lembretes de fila atrasada (BSV-73): "monitor.atraso_lembrete_min".
+    Ausente/invalido = padrao (120). Deve ser > 0."""
+    monitor = _ler_config(caminho).get('monitor') or {}
+    if not isinstance(monitor, dict) or 'atraso_lembrete_min' not in monitor:
+        return padrao
+    valor = monitor.get('atraso_lembrete_min')
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool) and valor > 0:
+        return float(valor)
+    print(f'[WARN] monitor.atraso_lembrete_min invalido ({valor!r}); usando {padrao:g} min.')
+    return padrao

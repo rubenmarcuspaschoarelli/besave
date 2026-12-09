@@ -436,7 +436,7 @@ class OracleDB:
         cols = ", ".join(COLUNAS_FILA)
         sql = (f"SELECT {cols} FROM OFERTA_FILA_CAPTURA "
                f"WHERE ST_CAPTURA = '{ST_PENDENTE}' AND ID_OFERTA > :ultimo_id "
-               f"ORDER BY ID_OFERTA")
+               f"ORDER BY CASE WHEN DS_TIPO_ORIGEM = 'MANUAL' THEN 0 ELSE 1 END, ID_OFERTA")
         if limite and limite > 0:
             # ROWNUM tem que ser aplicado DEPOIS do ORDER BY -> subquery.
             sql = f"SELECT * FROM ({sql}) WHERE ROWNUM <= :limite"
