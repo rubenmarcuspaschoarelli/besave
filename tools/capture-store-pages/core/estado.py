@@ -227,6 +227,20 @@ def adicionar_publicacao_pendente(id_oferta, caminho=CONFIG_PATH):
         gravar_publicacao_pendente(pend + [int(id_oferta)], caminho)
 
 
+def ler_loja_nao_implementada(caminho=CONFIG_PATH):
+    """IDs que terminaram em loja_nao_implementada e ficam '0' de proposito (BSV-74).
+    Fora das medidas de atraso desde a partida. Ordenados; [] se ausente/invalido."""
+    try:
+        lista = (_ler_config(caminho).get('controle') or {}).get('loja_nao_implementada') or []
+        return sorted({int(i) for i in lista})
+    except (TypeError, ValueError):
+        return []
+
+
+def gravar_loja_nao_implementada(ids, caminho=CONFIG_PATH):
+    _gravar_controle('loja_nao_implementada', sorted({int(i) for i in ids}), caminho)
+
+
 def ler_atraso_alerta_min(caminho=CONFIG_PATH, padrao=60):
     """Minutos de atraso da fila para disparar aviso (BSV-73): "monitor.atraso_alerta_min".
     Ausente/invalido = padrao (60). Deve ser > 0."""

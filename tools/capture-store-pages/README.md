@@ -224,3 +224,20 @@ UPDATE OFERTA_FILA_CAPTURA SET ST_CAPTURA = '0'
         OR DS_CAPTURA LIKE '%Target closed%' OR DS_CAPTURA LIKE '%Timeout 60000ms exceeded%')
    AND DT_OFERTA >= SYSDATE - 1;
 ```
+
+## Loja não implementada fora do aviso de atraso (BSV-74)
+
+A linha que termina em `loja_nao_implementada` (hoje, Magazine Luiza) fica `ST_CAPTURA = '0'` de propósito
+e é tentada uma vez por execução. Ela não é atraso: não entra no aviso de fila atrasada nem no `[ritmo]`.
+
+- **Lista persistida:** `conf/config.json` → `controle.loja_nao_implementada` (ids em ordem crescente, sem
+  repetição), gravada junto do resto do `controle` (mesma permissão, BSV-60), só quando muda. O monitor a
+  carrega ao ligar e imprime `[monitor] N linha(s) de loja nao implementada fora do aviso de atraso: [ids]`.
+- **O que ela tira:** a idade da mais antiga e o `N pendente(s)` do aviso, `pendentes` e `mais antiga` do
+  `[ritmo]`, e o tempo da tentativa da `media por loja` do `[ritmo]`. A fila não muda: o id continua sendo
+  lido e tentado, e continua `'0'`.
+- **Entra** quando a tentativa termina em `loja_nao_implementada`. **Sai** quando o id é processado com qualquer
+  outro resultado, e quando, na primeira leitura da execução sem `--limite`, não veio entre as pendentes
+  (resolvida à mão ou apagada).
+- **Limpar:** com o robô parado, apagar a chave `controle.loja_nao_implementada` do `config.json`. Na primeira
+  execução seguinte o par de avisos falso ainda pode sair, uma vez.
