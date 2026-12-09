@@ -354,15 +354,16 @@ def _adaptar_linhas(linhas):
     return linhas
 
 
-def _ler_pendentes(db, ultimo_id, limite, adiados=None):
+def _ler_pendentes(db, ultimo_id, limite, adiados=None, manual_primeiro=False):
     """Le a fila pendente ja adaptada, tirando os IDs adiados nesta execucao."""
-    linhas = _adaptar_linhas(db.ler_fila(ultimo_id=ultimo_id, limite=limite))
+    linhas = _adaptar_linhas(db.ler_fila(ultimo_id=ultimo_id, limite=limite,
+                                         manual_primeiro=manual_primeiro))
     if adiados:
         linhas = [l for l in linhas if l.get('ID_OFERTA') not in adiados]
     return linhas
 
 
-def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados):
+def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados, manual_primeiro=False):
     """Como _ler_pendentes, mas sobrevive a uma queda da conexao.
 
     Ligado por horas, a sessao Oracle pode morrer por ociosidade (ORA-03113 e
@@ -371,7 +372,7 @@ def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados):
     varredura, em vez de derrubar o programa.
     """
     try:
-        return _ler_pendentes(db, ultimo_id, limite, adiados)
+        return _ler_pendentes(db, ultimo_id, limite, adiados, manual_primeiro)
     except Exception as e:  # noqa: BLE001
         print(f'[monitor] falha ao ler a fila: {e}')
     print('[monitor] reconectando ao Oracle...')
@@ -382,7 +383,7 @@ def _ler_pendentes_resiliente(db, ultimo_id, limite, adiados):
     if not db.conectar():
         return None
     try:
-        return _ler_pendentes(db, ultimo_id, limite, adiados)
+        return _ler_pendentes(db, ultimo_id, limite, adiados, manual_primeiro)
     except Exception as e:  # noqa: BLE001
         print(f'[monitor] fila ainda inacessivel: {e}')
         return None
@@ -1076,7 +1077,7 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
 
         cron.marcar('db')
         tempos.setdefault(out['loja'], []).append(cron)
-        if _ritmo is not None:
+        if _ritmo is not None and out.get('loja'):
             _ritmo.setdefault('tempos', {}).setdefault(out['loja'], []).append(cron)
 
         out_rows.append(out)
@@ -1268,11 +1269,14 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                    'pendentes_snapshot': 0, 'mais_antiga_min_snapshot': 0.0}
     try:
         while True:
-            # Virada de hora: imprime ritmo da hora anterior e reinicia o acumulador (BSV-73).
+            # Virada de hora: imprime ritmo de cada hora passada e reinicia (BSV-73).
+            # Horas puladas (lote longo, janela noturna) saem com processadas 0.
             agora = datetime.now()
-            if agora.hour != ritmo_atual['hora']:
+            hora_agora = agora.hour
+            while ritmo_atual['hora'] != hora_agora:
                 _imprimir_ritmo(ritmo_atual)
-                ritmo_atual = {'hora': agora.hour, 'gravadas': 0, 'duplicadas': 0,
+                prox = (ritmo_atual['hora'] + 1) % 24
+                ritmo_atual = {'hora': prox, 'gravadas': 0, 'duplicadas': 0,
                                'erro': 0, 'retidas': 0, 'tempos': {},
                                'pendentes_snapshot': 0, 'mais_antiga_min_snapshot': 0.0}
             # Relido a cada volta: incluir um dominio nao exige reiniciar o robo.
@@ -1289,14 +1293,15 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 batimento.bater('validade')  # a varredura de validade e trabalho e pode demorar (BSV-57)
                 _varrer_validade(db)
                 ult_validade = time.monotonic()
-            rows = _ler_pendentes_resiliente(db, ultimo_id, args.limite, adiados)
+            rows = _ler_pendentes_resiliente(db, ultimo_id, args.limite, adiados,
+                                              manual_primeiro=True)
             if rows is None:  # banco fora do ar: tenta na proxima varredura
                 print(f'[monitor] nova tentativa em {espera_s() / 60:g} min.')
                 dormir()
                 continue
             rows, retidas = _sem_lojas_em_pausa(rows, pausa, redir, cache_lojas)
             total_retidas = sum(retidas.values())
-            ritmo_atual['retidas'] = ritmo_atual.get('retidas', 0) + total_retidas
+            ritmo_atual['retidas'] = total_retidas
             agora = datetime.now()
             idade_min = _idade_mais_antiga(rows, agora)
             ritmo_atual['pendentes_snapshot'] = len(rows)

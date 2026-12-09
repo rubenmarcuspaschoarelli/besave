@@ -1,12 +1,11 @@
 """BSV-73: pausa nao atrasa a fila, MANUAL na frente, aviso de atraso, ritmo por hora."""
+import argparse
 import inspect
 import json
 from datetime import datetime, timedelta
+from datetime import time as hora_tipo
 
 import pytest
-
-import falsos
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -26,6 +25,12 @@ class _PausaFalsa:
 
     def nome(self, loja):
         return loja.title()
+
+    def registrar_sucesso(self, loja): pass
+
+    def registrar_bloqueio(self, loja, motivo, id_oferta, restantes, detalhe=None): pass
+
+    def lembrar(self): pass
 
 
 def _row(id_oferta, url="https://amazon.com.br/p/1", dt_captacao=None, tipo_origem=None):
@@ -286,3 +291,428 @@ def test_bsv73_s4_ritmo_sem_lojas_sem_media(lojas, capsys):
     saida = capsys.readouterr().out
     assert "[ritmo] 08:00-08:59:" in saida
     assert "media por loja" not in saida
+
+
+# ---------------------------------------------------------------------------
+# Helpers para testes de integração (_processar_lote e _monitorar)
+# ---------------------------------------------------------------------------
+
+class _Pagina:
+    """Página mínima para chamar _monitorar sem Playwright."""
+    url = ""
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def is_closed(self):
+        return False
+
+
+class _DbFalso:
+    """DB mínimo para chamar _processar_lote sem Oracle."""
+    sem_conexao = False
+
+    def atualizar_captura(self, id_oferta, out, ativo=False):
+        return True, None
+
+    def marcar_erro(self, *a, **k):
+        return True, None
+
+    def buscar_para_produto(self, i):
+        return None
+
+    def buscar_para_cupom(self, i):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# BSV-73 S4 — linha [ritmo] comparada inteira (lição 14)
+# ---------------------------------------------------------------------------
+
+def test_bsv73_s4_ritmo_linha_inteira(lojas, capsys):
+    """Linha [ritmo] comparada com texto completo (lição 14)."""
+    ritmo = {
+        "hora": 14,
+        "gravadas": 10,
+        "duplicadas": 2,
+        "erro": 1,
+        "retidas": 3,
+        "pendentes_snapshot": 5,
+        "mais_antiga_min_snapshot": 25.0,
+        "tempos": {"amazon": [_Cron(30), _Cron(50)]},
+    }
+    lojas._imprimir_ritmo(ritmo)
+    saida = capsys.readouterr().out.rstrip("\n")
+    esperado = (
+        "[ritmo] 14:00-14:59: processadas 11 (ok 8, erro 1, duplicadas 2), "
+        "retidas 3, pendentes 5, mais antiga 25 min, media por loja: amazon 40s."
+    )
+    assert saida == esperado
+
+
+def test_bsv73_s4_hora_sem_trabalho_linha_processadas_0(lojas, capsys):
+    """Hora sem iterações do laço (lote longo, janela noturna) → processadas 0."""
+    ritmo = {
+        "hora": 3,
+        "gravadas": 0,
+        "duplicadas": 0,
+        "erro": 0,
+        "retidas": 0,
+        "pendentes_snapshot": 0,
+        "mais_antiga_min_snapshot": 0.0,
+        "tempos": {},
+    }
+    lojas._imprimir_ritmo(ritmo)
+    saida = capsys.readouterr().out.rstrip("\n")
+    esperado = (
+        "[ritmo] 03:00-03:59: processadas 0 (ok 0, erro 0, duplicadas 0), "
+        "retidas 0, pendentes 0, mais antiga 0 min."
+    )
+    assert saida == esperado
+
+
+# ---------------------------------------------------------------------------
+# BSV-73 S1 — _processar_lote popula cache (REQ-S1c)
+# ---------------------------------------------------------------------------
+
+def test_bsv73_s1c_lote_popula_cache_apos_redirect(lojas, monkeypatch):
+    """_processar_lote registra cache_lojas[id] = loja após resolver redirect."""
+    redir_calls = []
+
+    def resolver_loja_falso(url):
+        if "meli.la" in url:
+            return None
+        if "mercadolivre" in url:
+            return "mercadolivre"
+        return None
+
+    def redirecionar_falso(url, redir, pausa, row, rest, captura):
+        redir_calls.append(url)
+        return "https://mercadolivre.com.br/p/1", None
+
+    monkeypatch.setattr(lojas.registry, "resolver_loja", resolver_loja_falso)
+    monkeypatch.setattr(lojas, "_redirecionar", redirecionar_falso)
+
+    rows = [{"ID_OFERTA": 10, "url": "https://meli.la/abc",
+             "numero_da_captura": "10", "DS_ORIGEM": "g"}]
+    cache_lojas = {}
+    pausa = _PausaFalsa(pausadas=set())
+
+    lojas._processar_lote(_Pagina(), rows, _DbFalso(), False, "/img",
+                          set(), pausa, None, cache_lojas=cache_lojas)
+
+    assert len(redir_calls) == 1
+    assert cache_lojas == {10: "mercadolivre"}
+
+
+def test_bsv73_s1_50_meli_la_1a_redir_1_por_linha_2a_zero(lojas, monkeypatch):
+    """50 meli.la: 1ª varredura faz 1 redirect/linha; 2ª usa cache, 0 redirects."""
+    N = 50
+    redir_calls = []
+
+    def resolver_loja_falso(url):
+        if "meli.la" in url:
+            return None
+        if "mercadolivre" in url:
+            return "mercadolivre"
+        return None
+
+    def redirecionar_falso(url, redir, pausa, row, rest, captura):
+        redir_calls.append(url)
+        return "https://mercadolivre.com.br/p/1", None
+
+    monkeypatch.setattr(lojas.registry, "resolver_loja", resolver_loja_falso)
+    monkeypatch.setattr(lojas, "_redirecionar", redirecionar_falso)
+
+    rows = [{"ID_OFERTA": i, "url": "https://meli.la/x",
+             "numero_da_captura": str(i), "DS_ORIGEM": "g"}
+            for i in range(1, N + 1)]
+    cache_lojas = {}
+    pausa = _PausaFalsa(pausadas=set())
+
+    # 1ª varredura: mercadolivre não em pausa → 50 redirects → cache populado
+    lojas._processar_lote(_Pagina(), rows, _DbFalso(), False, "/img",
+                          set(), pausa, None, cache_lojas=cache_lojas)
+    assert len(redir_calls) == N
+    assert len(cache_lojas) == N
+
+    # 2ª varredura: mercadolivre em pausa + cache → 0 redirects (tudo retido antes)
+    redir_calls.clear()
+    pausa2 = _PausaFalsa(pausadas={"mercadolivre"})
+    ficam, retidas = lojas._sem_lojas_em_pausa(rows, pausa2, None, cache_lojas)
+    assert ficam == [], "todas as 50 linhas devem ser retidas pelo cache"
+    assert sum(retidas.values()) == N
+    assert len(redir_calls) == 0, "_processar_lote nao deve ser chamado (cache filtra)"
+
+
+def test_bsv73_s1_lote_misto_processa_so_novas(lojas, monkeypatch):
+    """Lote misto (50 retidas + 3 novas) → _sem_lojas_em_pausa filtra, só 3 passam."""
+    N = 50
+    cache_lojas = {i: "mercadolivre" for i in range(1, N + 1)}
+    pausa = _PausaFalsa(pausadas={"mercadolivre"})
+
+    rows_retidas = [{"ID_OFERTA": i, "url": "https://meli.la/x"} for i in range(1, N + 1)]
+    rows_novas = [{"ID_OFERTA": N + j, "url": "https://amazon.com.br/p"} for j in range(1, 4)]
+    # conftest: resolver_loja returns "AMAZON" for amazon → não é "mercadolivre" → não em pausa
+
+    ficam, retidas = lojas._sem_lojas_em_pausa(
+        rows_retidas + rows_novas, pausa, None, cache_lojas)
+
+    assert len(ficam) == 3
+    assert all(r["ID_OFERTA"] > N for r in ficam)
+    assert sum(retidas.values()) == N
+
+
+# ---------------------------------------------------------------------------
+# BSV-73 S2 — SQL de ler_fila comparado inteiro (lição 14, não inspect.getsource)
+# ---------------------------------------------------------------------------
+
+def _capturar_sql(manual_primeiro):
+    """Instancia OracleDB com conexão falsa e captura o SQL gerado por ler_fila."""
+    import sys
+    from pathlib import Path
+    lojas_path = Path(__file__).resolve().parent.parent / "capture-store-pages"
+    if str(lojas_path) not in sys.path:
+        sys.path.insert(0, str(lojas_path))
+    from core.oracle_db import COLUNAS_FILA, ST_PENDENTE, OracleDB
+
+    sqls = []
+
+    class _Cur:
+        description = [("ID_OFERTA",)]  # noqa: RUF012
+        def execute(self, sql, binds=None): sqls.append(sql)
+        def __iter__(self): return iter([])
+        def close(self): pass
+
+    class _Conn:
+        def cursor(self): return _Cur()
+
+    db = OracleDB(cfg={})
+    db._conn = _Conn()
+    db.ler_fila(manual_primeiro=manual_primeiro)
+    return sqls[0], COLUNAS_FILA, ST_PENDENTE
+
+
+def test_bsv73_s2_sql_manual_primeiro_full():
+    """ler_fila(manual_primeiro=True): SQL completo com CASE WHEN MANUAL (lição 14)."""
+    sql, COLUNAS_FILA, ST_PENDENTE = _capturar_sql(True)
+    cols = ", ".join(COLUNAS_FILA)
+    esperado = (
+        f"SELECT {cols} FROM OFERTA_FILA_CAPTURA "
+        f"WHERE ST_CAPTURA = '{ST_PENDENTE}' AND ID_OFERTA > :ultimo_id "
+        f"ORDER BY CASE WHEN DS_TIPO_ORIGEM = 'MANUAL' THEN 0 ELSE 1 END, ID_OFERTA"
+    )
+    assert sql == esperado, f"SQL com manual_primeiro=True deve ser:\n{esperado}\nObtido:\n{sql}"
+
+
+def test_bsv73_s2_sql_id_oferta_so_sem_manual():
+    """ler_fila(manual_primeiro=False): SQL usa apenas ORDER BY ID_OFERTA."""
+    sql, COLUNAS_FILA, ST_PENDENTE = _capturar_sql(False)
+    cols = ", ".join(COLUNAS_FILA)
+    esperado = (
+        f"SELECT {cols} FROM OFERTA_FILA_CAPTURA "
+        f"WHERE ST_CAPTURA = '{ST_PENDENTE}' AND ID_OFERTA > :ultimo_id "
+        f"ORDER BY ID_OFERTA"
+    )
+    assert sql == esperado, f"SQL com manual_primeiro=False deve ser:\n{esperado}\nObtido:\n{sql}"
+
+
+def test_bsv73_s2_monitorar_passa_manual_primeiro(lojas, monkeypatch):
+    """_monitorar chama _ler_pendentes_resiliente com manual_primeiro=True."""
+    chamadas = []
+
+    def fake_resiliente(db, ultimo_id, limite, adiados, manual_primeiro=False):
+        chamadas.append(manual_primeiro)
+        raise KeyboardInterrupt
+
+    class Rel(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 9, 10, 0)
+
+    monkeypatch.setattr(lojas, "datetime", Rel)
+    monkeypatch.setattr(lojas, "_ler_pendentes_resiliente", fake_resiliente)
+    monkeypatch.setattr(lojas, "_varrer_validade", lambda *a: None)
+    monkeypatch.setattr(lojas, "_esperar", lambda s: None)
+    monkeypatch.setattr(lojas, "_recuperar_publicacoes", lambda *a: None)
+
+    lojas._monitorar(None, _Pagina(), None,
+                     argparse.Namespace(desde=None, limite=0),
+                     [], None, 3, None)
+
+    assert chamadas == [True], "_monitorar deve passar manual_primeiro=True"
+
+
+def test_bsv73_s2_lote_usa_id_oferta_so(lojas, monkeypatch):
+    """No modo lote _ler_pendentes passa manual_primeiro=False para db.ler_fila."""
+    kwargs_capturados = {}
+
+    class DbFalso:
+        habilitado = True
+        sem_conexao = False
+
+        def ler_fila(self, ultimo_id=0, limite=0, manual_primeiro=False):
+            kwargs_capturados["manual_primeiro"] = manual_primeiro
+            return []
+
+    monkeypatch.setattr(lojas, "_adaptar_linhas", lambda linhas: linhas)
+    lojas._ler_pendentes(DbFalso(), 0, 0)
+    assert kwargs_capturados.get("manual_primeiro") is False
+
+
+# ---------------------------------------------------------------------------
+# BSV-73 S3 — alerta de atraso no laço com relógio simulado
+# ---------------------------------------------------------------------------
+
+def _monitorar_s3(lojas, monkeypatch, passos, alerta_min=60.0, lembrete_min=120.0,
+                  janela=None):
+    """
+    Executa _monitorar com passos simulados.
+    passos: list of (agora, rows, retidas_dict?).
+      agora: datetime do momento da varredura.
+      rows: linhas retornadas por _ler_pendentes_resiliente (com DT_CAPTACAO).
+      retidas_dict: dict retornado por _sem_lojas_em_pausa (opcional; default {}).
+    Retorna list de textos enviados via avisador_atraso.avisar().
+    """
+    avisos = []
+    idx = [0]
+    agora_atual = [passos[0][0]]
+
+    class AvisadorFalso:
+        def __init__(self, cfg): pass
+        def avisar(self, texto): avisos.append(texto)
+
+    class Rel(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return agora_atual[0]
+
+    def ler_pendentes_falso(*a, **k):
+        i = idx[0]
+        if i >= len(passos):
+            raise KeyboardInterrupt
+        passo = passos[i]
+        idx[0] += 1
+        agora_atual[0] = passo[0]
+        return passo[1]
+
+    def sem_lojas_falso(rows, pausa, redir, cache_lojas=None):
+        passo = passos[idx[0] - 1]
+        retidas_dict = passo[2] if len(passo) > 2 else {}
+        ficam = [] if retidas_dict else rows
+        return ficam, retidas_dict
+
+    monkeypatch.setattr(lojas, "datetime", Rel)
+    monkeypatch.setattr(lojas, "_ler_pendentes_resiliente", ler_pendentes_falso)
+    monkeypatch.setattr(lojas, "_sem_lojas_em_pausa", sem_lojas_falso)
+    monkeypatch.setattr(lojas, "_processar_lote", lambda *a, **k: ([], 0, 0))
+    monkeypatch.setattr(lojas, "_gravar_csv", lambda *a, **k: None)
+    monkeypatch.setattr(lojas, "_resumo_oracle", lambda *a, **k: None)
+    monkeypatch.setattr(lojas, "_varrer_validade", lambda *a: None)
+    monkeypatch.setattr(lojas, "_esperar", lambda s: None)
+    monkeypatch.setattr(lojas, "_recuperar_publicacoes", lambda *a: None)
+    monkeypatch.setattr(lojas.alerta, "Avisador", AvisadorFalso)
+    monkeypatch.setattr(lojas.estado, "ler_atraso_alerta_min", lambda *a, **k: alerta_min)
+    monkeypatch.setattr(lojas.estado, "ler_atraso_lembrete_min", lambda *a, **k: lembrete_min)
+
+    lojas._monitorar(None, _Pagina(), None,
+                     argparse.Namespace(desde=None, limite=0),
+                     [], None, 3, janela)
+    return avisos
+
+
+def _row_com_dt(id_oferta, agora, minutos_atras):
+    return {"ID_OFERTA": id_oferta,
+            "url": "https://amazon.com.br/p/1",
+            "DT_CAPTACAO": agora - timedelta(minutes=minutos_atras)}
+
+
+def test_bsv73_s3_59min_sem_aviso(lojas, monkeypatch):
+    """Fila com 59 min de atraso (< alerta_min=60) → nenhum aviso enviado."""
+    agora = datetime(2026, 12, 9, 10, 0)
+    rows = [_row_com_dt(1, agora, 59)]
+    avisos = _monitorar_s3(lojas, monkeypatch, [(agora, rows)])
+    assert avisos == []
+
+
+def test_bsv73_s3_60min_aviso_completo(lojas, monkeypatch):
+    """Fila com 60 min de atraso (>= alerta_min=60) → aviso com texto completo."""
+    agora = datetime(2026, 12, 9, 10, 0)
+    rows = [_row_com_dt(1, agora, 60)]
+    avisos = _monitorar_s3(lojas, monkeypatch, [(agora, rows)])
+    esperado = (
+        "Robo das lojas: fila atrasada: 1 pendente(s), "
+        "a mais antiga ha 1 h 00 min. "
+        "Ritmo da ultima hora: 0 processada(s). "
+        "Retidas por pausa: 0."
+    )
+    assert avisos == [esperado]
+
+
+def test_bsv73_s3_119min_sem_lembrete(lojas, monkeypatch):
+    """Alerta enviado; após 119 min (< lembrete_min=120) → sem lembrete."""
+    t0 = datetime(2026, 12, 9, 10, 0)
+    t1 = datetime(2026, 12, 9, 11, 59)
+    rows0 = [_row_com_dt(1, t0, 60)]
+    rows1 = [_row_com_dt(1, t1, 180)]  # oferta ainda na fila, mais velha agora
+    avisos = _monitorar_s3(lojas, monkeypatch, [(t0, rows0), (t1, rows1)])
+    # Deve ter exatamente 1 aviso (o inicial), sem lembrete
+    assert len(avisos) == 1
+
+
+def test_bsv73_s3_120min_lembrete(lojas, monkeypatch):
+    """Após 120 min (>= lembrete_min=120) → lembrete enviado com texto completo."""
+    t0 = datetime(2026, 12, 9, 10, 0)
+    t1 = datetime(2026, 12, 9, 12, 0)
+    rows0 = [_row_com_dt(1, t0, 60)]
+    rows1 = [_row_com_dt(1, t1, 240)]
+    avisos = _monitorar_s3(lojas, monkeypatch, [(t0, rows0), (t1, rows1)])
+    assert len(avisos) == 2
+    # Aviso inicial
+    esperado_1 = (
+        "Robo das lojas: fila atrasada: 1 pendente(s), "
+        "a mais antiga ha 1 h 00 min. "
+        "Ritmo da ultima hora: 0 processada(s). "
+        "Retidas por pausa: 0."
+    )
+    assert avisos[0] == esperado_1
+    # Lembrete (mesma fila, 4h depois: h=4, m=00)
+    esperado_2 = (
+        "Robo das lojas: fila atrasada: 1 pendente(s), "
+        "a mais antiga ha 4 h 00 min. "
+        "Ritmo da ultima hora: 0 processada(s). "
+        "Retidas por pausa: 0."
+    )
+    assert avisos[1] == esperado_2
+
+
+def test_bsv73_s3_normaliza_fila_em_dia(lojas, monkeypatch):
+    """Fila normaliza → aviso 'fila em dia' com texto completo."""
+    t0 = datetime(2026, 12, 9, 10, 0)
+    t1 = datetime(2026, 12, 9, 10, 10)
+    rows0 = [_row_com_dt(1, t0, 60)]
+    avisos = _monitorar_s3(lojas, monkeypatch,
+                           [(t0, rows0), (t1, [])])  # 2ª varredura: fila vazia
+    assert len(avisos) == 2
+    esperado_normalizou = "Robo das lojas: fila em dia (ficou atrasada ~10 min)."
+    assert avisos[1] == esperado_normalizou
+
+
+def test_bsv73_s3_retidas_nao_disparam_alerta(lojas, monkeypatch):
+    """Linhas retidas (loja em pausa) não contam como pendentes para o alerta."""
+    agora = datetime(2026, 12, 9, 10, 0)
+    rows = [_row_com_dt(1, agora, 90)]
+    # Todas as linhas retidas: sem_lojas_em_pausa devolve ficam=[], retidas={...}
+    avisos = _monitorar_s3(lojas, monkeypatch,
+                           [(agora, rows, {"mercadolivre": 1})])
+    assert avisos == [], "retidas não devem disparar alerta de fila atrasada"
+
+
+def test_bsv73_s3_janela_noturna_sem_aviso(lojas, monkeypatch):
+    """Dentro da janela noturna → alerta de atraso não é enviado."""
+    # Janela 02:00–08:00; teste em 03:00
+    janela = (hora_tipo(2, 0), hora_tipo(8, 0), 7200)
+    agora = datetime(2026, 12, 9, 3, 0)
+    rows = [_row_com_dt(1, agora, 90)]
+    avisos = _monitorar_s3(lojas, monkeypatch, [(agora, rows)], janela=janela)
+    assert avisos == [], "dentro da janela noturna não deve enviar alerta de atraso"
