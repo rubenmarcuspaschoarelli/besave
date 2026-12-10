@@ -25,6 +25,11 @@ def _linha(id_oferta, minutos_atras, url=None):
             "DT_CAPTACAO": AGORA - timedelta(minutes=minutos_atras)}
 
 
+class _PausaSemOcorrencia(_PausaFalsa):
+    def ocorrencia_aberta(self, loja):
+        return False
+
+
 class _Cron:
     def __init__(self, total):
         self.total = total
@@ -40,13 +45,14 @@ def lote_real(lojas, monkeypatch):
     return lojas
 
 
-def _monitor(lojas, monkeypatch, passos, limite=0, alerta_min=60.0, filtra=True, avisos=None):
+def _monitor(lojas, monkeypatch, passos, limite=0, alerta_min=60.0, filtra=True, avisos=None,
+             pausa=None, lote=None, relogio=None):
     """Roda _monitorar com relogio simulado. `passos` = [(agora, linhas_da_fila)]; a leitura
     tira os adiados como a real. Devolve (avisos, tentativas[id]->n)."""
     avisos = [] if avisos is None else avisos
     tentativas = {}
     idx = [0]
-    relogio = [passos[0][0]]
+    relogio = relogio if relogio is not None else [passos[0][0]]
 
     class Avisador:
         def __init__(self, cfg): pass
@@ -66,16 +72,16 @@ def _monitor(lojas, monkeypatch, passos, limite=0, alerta_min=60.0, filtra=True,
 
     processar = lojas._processar_lote
 
-    def lote(page, rows, db, atualiza, img, *a, **k):
+    def lote_envolto(page, rows, db, atualiza, img, *a, **k):
         for r in rows:
             tentativas[r["ID_OFERTA"]] = tentativas.get(r["ID_OFERTA"], 0) + 1
-        return processar(page, rows, db, atualiza, img, *a, **k)
+        return (lote or processar)(page, rows, db, atualiza, img, *a, **k)
 
     monkeypatch.setattr(lojas, "datetime", Rel)
     monkeypatch.setattr(lojas, "_ler_pendentes_resiliente", ler)
     monkeypatch.setattr(lojas, "_sem_lojas_em_pausa", lambda rows, p, r, c=None: (rows, {}))
-    monkeypatch.setattr(lojas, "_pausa_padrao", lambda: _PausaFalsa())
-    monkeypatch.setattr(lojas, "_processar_lote", lote)
+    monkeypatch.setattr(lojas, "_pausa_padrao", lambda: pausa or _PausaSemOcorrencia())
+    monkeypatch.setattr(lojas, "_processar_lote", lote_envolto)
     monkeypatch.setattr(lojas, "_gravar_csv", lambda *a, **k: None)
     monkeypatch.setattr(lojas, "_resumo_oracle", lambda *a, **k: None)
     monkeypatch.setattr(lojas, "_varrer_validade", lambda *a: None)

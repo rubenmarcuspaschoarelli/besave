@@ -38,7 +38,7 @@ import argparse
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
@@ -623,6 +623,18 @@ def _capturar_shopee_api(config, url, captura, img_root):
     return campos, 'ok', ''
 
 
+def _marcar_processada(ritmo):
+    """Instante da linha processada (ok/erro/duplicada) para o ritmo dos ultimos 60 min (BSV-74)."""
+    ritmo.setdefault('marcas', []).append(datetime.now())
+
+
+def _processadas_60min(marcas, agora):
+    """Processadas nos 60 minutos corridos ate `agora` (inclusive); descarta as mais velhas (BSV-74)."""
+    corte = agora - timedelta(minutes=60)
+    marcas[:] = [m for m in marcas if m >= corte]
+    return sum(1 for m in marcas if m <= agora)
+
+
 def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, pausa=None, redir=None,
                     cache_lojas=None, _ritmo=None, nao_impl=None):
     """Captura cada linha do lote e devolve (out_rows, gravadas, com_erro).
@@ -912,6 +924,7 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
                     gravadas += 1
                     if _ritmo is not None:
                         _ritmo['gravadas'] = _ritmo.get('gravadas', 0) + 1
+                        _marcar_processada(_ritmo)
                     status_db = ' | oracle=ok'
                     # (O ponteiro avanca no fim deste bloco, depois da publicacao:
                     # linha nao publicada por falta de conexao o trava, BSV-52.)
@@ -1063,6 +1076,7 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
                     com_erro += 1
                     if _ritmo is not None:
                         _ritmo['erro'] = _ritmo.get('erro', 0) + 1
+                        _marcar_processada(_ritmo)
                     status_db = ' | oracle=erro(9)'
                 else:
                     status_db = ' | oracle=FALHOU'
@@ -1206,6 +1220,28 @@ def _imprimir_ritmo(ritmo):
           f'{media}.')
 
 
+def _loja_da_linha(r, redir=None, cache_lojas=None):
+    """Loja da linha para a pausa: a resolvida (cache, BSV-73) ou a chave da URL original."""
+    id_oferta = r.get('ID_OFERTA')
+    loja = (cache_lojas.get(id_oferta)
+            if cache_lojas is not None and id_oferta is not None else None)
+    return loja or _chave_pausa((r.get('url') or '').strip(), redir)
+
+
+def _sem_ocorrencia_de_pausa(rows, pausa, redir=None, cache_lojas=None):
+    """Tira da medida do atraso as linhas de loja com ocorrencia de pausa aberta, em pausa ou com a
+    pausa vencida e sem sucesso que a feche (BSV-74). Devolve (linhas_que_contam, {loja: count})."""
+    contam = []
+    abertas = {}
+    for r in rows:
+        loja = _loja_da_linha(r, redir, cache_lojas)
+        if loja and pausa.ocorrencia_aberta(loja):
+            abertas[loja] = abertas.get(loja, 0) + 1
+        else:
+            contam.append(r)
+    return contam, abertas
+
+
 def _sem_lojas_em_pausa(rows, pausa, redir=None, cache_lojas=None):
     """Tira do lote as linhas de loja em pausa, usando loja resolvida do cache (BSV-73).
     Devolve (linhas_que_ficam, {loja: count})."""
@@ -1213,10 +1249,7 @@ def _sem_lojas_em_pausa(rows, pausa, redir=None, cache_lojas=None):
     retidas = {}
     for r in rows:
         id_oferta = r.get('ID_OFERTA')
-        loja = (cache_lojas.get(id_oferta)
-                if cache_lojas is not None and id_oferta is not None else None)
-        if loja is None:
-            loja = _chave_pausa((r.get('url') or '').strip(), redir)
+        loja = _loja_da_linha(r, redir, cache_lojas)
         if loja and pausa.em_pausa(loja):
             pausa.reter(loja, id_oferta)
             retidas[loja] = retidas.get(loja, 0) + 1
@@ -1286,8 +1319,9 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
     atraso_alertado = False
     atraso_desde = None
     atraso_alertado_em = None
+    marcas = []  # instantes das processadas, sobrevivem a virada da hora (BSV-74)
     ritmo_atual = {'hora': datetime.now().hour, 'gravadas': 0, 'duplicadas': 0,
-                   'erro': 0, 'retidas': 0, 'tempos': {},
+                   'erro': 0, 'retidas': 0, 'tempos': {}, 'marcas': marcas,
                    'pendentes_snapshot': 0, 'mais_antiga_min_snapshot': 0.0}
     try:
         while True:
@@ -1299,7 +1333,7 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 _imprimir_ritmo(ritmo_atual)
                 prox = (ritmo_atual['hora'] + 1) % 24
                 ritmo_atual = {'hora': prox, 'gravadas': 0, 'duplicadas': 0,
-                               'erro': 0, 'retidas': 0, 'tempos': {},
+                               'erro': 0, 'retidas': 0, 'tempos': {}, 'marcas': marcas,
                                'pendentes_snapshot': 0, 'mais_antiga_min_snapshot': 0.0}
             # Relido a cada volta: incluir um dominio nao exige reiniciar o robo.
             novo = _redir_padrao()
@@ -1327,18 +1361,24 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 nao_impl &= vistas  # resolvida a mao ou apagada: sai da lista
                 salvar_nao_impl()
             rows, retidas = _sem_lojas_em_pausa(rows, pausa, redir, cache_lojas)
-            total_retidas = sum(retidas.values())
+            # Ocorrencia de pausa aberta (inclui pausa vencida sem sucesso) sai da medida e conta
+            # como retida; o lote segue com elas, a sonda e a de sempre (BSV-74).
+            rows_medida, abertas = _sem_ocorrencia_de_pausa(rows, pausa, redir, cache_lojas)
+            total_retidas = sum(retidas.values()) + sum(abertas.values())
             ritmo_atual['retidas'] = total_retidas
             agora = datetime.now()
             # A fila segue com todas as linhas; as medidas do atraso saem as da lista (BSV-74).
-            medida = [r for r in rows if r.get('ID_OFERTA') not in nao_impl]
+            medida = [r for r in rows_medida if r.get('ID_OFERTA') not in nao_impl]
             idade_min = _idade_mais_antiga(medida, agora)
             ritmo_atual['pendentes_snapshot'] = len(medida)
             ritmo_atual['mais_antiga_min_snapshot'] = idade_min
-            if retidas:
+            todas_retidas = dict(retidas)
+            for loja, cnt in abertas.items():
+                todas_retidas[loja] = todas_retidas.get(loja, 0) + cnt
+            if todas_retidas:
                 partes_ret = ', '.join(
                     f'{pausa.nome(loja) or loja}: {cnt}'
-                    for loja, cnt in sorted(retidas.items()))
+                    for loja, cnt in sorted(todas_retidas.items()))
                 print(f'[monitor] {total_retidas} linha(s) retida(s) de loja em pausa ({partes_ret}).')
             # Aviso de fila atrasada: mede a pendente mais antiga fora das retidas (BSV-73).
             em_janela_agora = janela_mod.dentro(janela, agora)
@@ -1348,7 +1388,7 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 atraso_alertado_em = None
             elif not em_janela_agora:
                 if medida and idade_min >= alerta_min:
-                    P_hora = ritmo_atual.get('gravadas', 0) + ritmo_atual.get('erro', 0)
+                    P_hora = _processadas_60min(marcas, agora)
                     R_hora = ritmo_atual.get('retidas', 0)
                     h_id = int(idade_min) // 60
                     m_id = int(idade_min) % 60

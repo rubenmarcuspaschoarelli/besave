@@ -241,3 +241,13 @@ e é tentada uma vez por execução. Ela não é atraso: não entra no aviso de 
   (resolvida à mão ou apagada).
 - **Limpar:** com o robô parado, apagar a chave `controle.loja_nao_implementada` do `config.json`. Na primeira
   execução seguinte o par de avisos falso ainda pode sair, uma vez.
+
+### Pausa e ritmo no aviso de atraso (emenda de 10/12)
+
+- **Ocorrência de pausa aberta fica fora da medida.** A linha de loja em pausa, ou com a pausa vencida e sem um
+  sucesso que a feche (`registrar_sucesso`), não conta na idade, no `N pendente(s)` nem em `pendentes`/`mais
+  antiga` do `[ritmo]`; conta em `Retidas por pausa` (e na linha `[monitor] N linha(s) retida(s) de loja em pausa`).
+  A loja é a do cache id → loja ou, sem ele, a chave da URL original (`promos.link`). A sonda não mudou. Quando a
+  loja volta, as linhas passam a contar no ato: um `fila atrasada` logo depois do `voltou` é verdadeiro.
+- **`Ritmo da ultima hora`** = processadas (ok + erro + duplicadas) nos últimos 60 min corridos antes do aviso, não
+  o acumulador da hora cheia (que zera na virada). O `[ritmo]` por hora não mudou, nem os textos dos avisos.
