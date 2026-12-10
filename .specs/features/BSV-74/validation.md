@@ -1,4 +1,77 @@
-# BSV-74 — validation.md (original + emenda de 10/12)
+# BSV-74 — validation.md (original + emenda de 10/12) — rodada 2
+
+## Rodada 2
+
+Verificador: sub-agente independente (autor != verificador; nao escreveu codigo nem testes), com sensor de discriminacao.
+Diff verificado: HEAD `82e6980` (testes novos + poda de `marcas` em `_marcar_processada`), arvore limpa antes e depois
+(`git diff` vazio apos cada lote de mutantes e ao fim).
+Comando por mutante: `cd tools && python -m pytest tests/test_bsv74_lojas.py tests/test_bsv74_emenda_lojas.py -q -x`
+(base: 29 passed, 2 skipped; os 2 skips sao testes POSIX de permissao, rodados no WSL). Um mutante por vez, restaurado a cada rodada.
+
+**Veredito da rodada 2: PASS.** Os 6 sobreviventes reais da rodada 1 morrem; os 10 mutantes obrigatorios da spec morrem;
+dos 17 mutantes novos, 12 morrem e 5 sobrevivem, todos equivalentes ou de baixo risco (abaixo). Nenhum achado bloqueante.
+O real (inst1) segue bloqueando a promocao para `main` (spec); nao verificavel aqui.
+
+### Gates
+| Gate | Resultado | Evidencia |
+|---|---|---|
+| Suite inteira `cd tools && python -m pytest` | PASS | 1385 passed, 50 skipped (4m29s, sem outra carga, rodada por ultimo) |
+| `python -m ruff check vps/ tests/ capture-web-apoio/` | PASS | All checks passed |
+| POSIX no WSL (copia em `/tmp`, removida depois; `ls /tmp` = 0 restos) | PASS | `test_bsv74_lojas.py`, `test_bsv74_emenda_lojas.py`, `test_config_permissao.py`: 40 passed, 0 skipped |
+
+### Sobreviventes da rodada 1, reexecutados
+| Mutante | Resultado | Teste que matou |
+|---|---|---|
+| M13 erro sem marca no ritmo de 60 min (`main.py:1082`) | KILLED | `test_ritmo_conta_erro` |
+| M19 `marcas` zeradas na virada (`main.py:1339`) | KILLED | `test_ritmo_60_min_corridos_15` |
+| M37 `total_retidas` so com abertas (`main.py:1370`) | KILLED | `test_caso_de_10_12_...` |
+| M17 `_loja_da_linha` ignora o cache (`main.py:1231-1236`) | KILLED | `test_loja_da_linha_usa_o_cache_antes_da_url` |
+| M12 corte `>` em vez de `>=` (`main.py:637`) | KILLED | `test_ritmo_60_min_fronteira_inclusiva` |
+| M21 poda sem gravar na hora (`main.py:1364-1365`) | KILLED | `test_poda_grava_na_hora_mesmo_com_primeira_leitura_vazia` |
+
+### Mutantes obrigatorios da spec
+| Mutante | Resultado | Teste que matou |
+|---|---|---|
+| O1 lista nao carregada na partida | KILLED | `test_partida_com_lista_nao_avisa_e_tenta_uma_vez` |
+| O2 lista nao gravada | KILLED | `test_lista_vazia_aprende_e_proxima_execucao_nao_avisa` |
+| O3 id tirado da fila | KILLED | `test_partida_com_lista_nao_avisa_e_tenta_uma_vez` |
+| O4 id nao sai apos sucesso | KILLED | `test_lote_lista_entra_e_sai_conforme_o_resultado` |
+| O5 poda com `--limite` | KILLED | `test_poda_nao_roda_com_limite` |
+| O6 tempo de `loja_nao_implementada` na media | KILLED | `test_lote_nao_soma_tempo_de_loja_nao_implementada_no_ritmo` |
+| O7 pausa vencida volta a contar (`em_pausa`) | KILLED | `test_caso_de_10_12_...` |
+| O8 ritmo pelo acumulador da hora | KILLED | `test_sonda_com_sucesso_conta_no_ato_e_depois_fila_em_dia` |
+| O9 retidas so com `em_pausa` | KILLED | `test_retidas_por_pausa_conta_a_ocorrencia_aberta_no_resumo` |
+| O10 duplicadas/ok fora do ritmo | KILLED | `test_ritmo_conta_duplicadas_com_o_lote_real` |
+
+### Mutantes novos (sobre o codigo da rodada 2)
+| Mutante | Resultado | Nota |
+|---|---|---|
+| N1 poda de `_marcar_processada` corta tudo (`m >= agora`) | KILLED | `test_ritmo_60_min_corridos_15` |
+| N2 poda rebinda a lista local (`marcas = [...]`, perde o compartilhamento) | KILLED | `test_sonda_com_sucesso_...` |
+| N5 `medida` sobre `rows` em vez de `rows_medida` | KILLED | `test_caso_de_10_12_...` |
+| N6 `pendentes_snapshot = len(rows_medida)` | KILLED | `test_ritmo_pendentes_e_mais_antiga_sem_o_id_da_lista` |
+| N7 `abertas[loja] = 1` (conta 1 por loja) | KILLED | `test_retidas_por_pausa_conta_a_ocorrencia_aberta_no_resumo` |
+| N9 `ocorrencia_aberta` = `em_pausa` (`core/bloqueio.py:73-77`) | KILLED | `test_caso_de_10_12_...` |
+| N10 `salvar_nao_impl` grava sempre (`if True`) | KILLED | `test_lista_vazia_aprende_...` |
+| N11 `marcas.clear()` em `_marcar_processada` | KILLED | `test_ritmo_na_virada_da_hora_conta_24_processadas` |
+| N14 `P_hora = len(marcas)` (sem corte de 60 min) | KILLED | `test_ritmo_60_min_descarta_as_de_mais_de_uma_hora` |
+| N15 contador `duplicadas` removido | KILLED | `test_ritmo_conta_duplicadas_com_o_lote_real` |
+| N17 `marcas` inicial desligada do acumulador do monitor | KILLED | `test_sonda_com_sucesso_...` |
+| N3 corte de 61 min em `_processadas_60min` (`main.py:635`) | SURVIVED (fronteira, baixo) | nenhum teste com marca entre 60:00 e 61:00 antes do aviso; M12 trava o lado inclusivo, nao o limite superior |
+| N4 `len(marcas)` no lugar de `m <= agora` | SURVIVED (equivalente) | marca nunca e posterior a `agora` (= M25) |
+| N8 `todas_retidas[loja] = cnt` (sem somar) | SURVIVED (equivalente) | `_sem_lojas_em_pausa` tira as lojas em pausa de `rows` antes de `_sem_ocorrencia_de_pausa`; as lojas de `retidas` e `abertas` sao disjuntas |
+| N13 sem a poda em `_marcar_processada` | SURVIVED (so memoria) | a saida e igual: `_processadas_60min` ja poda; a poda nova so limita o tamanho da lista e nao e observavel por teste de comportamento |
+| N16 gate `rows_medida` em vez de `medida` | SURVIVED (equivalente) | com `medida` vazia `idade_min` = 0 e `alerta_min > 0` (validado em `estado.py`), o gate fica falso |
+| N19 sem o reset de janela noturna (`main.py` BSV-73) | SURVIVED (fora de escopo) | codigo da BSV-73, nao tocado por esta spec |
+
+Nao executados: N12 (sanidade, equivalente por construcao) e N18 (padrao duplicado no arquivo; `gravar` ja coberto por M22 da rodada 1; `ler` sem `sorted` = M26, baixo).
+
+### Pendencias nao bloqueantes
+1. N3 (limite superior da janela de 60 min) e a poda de `_marcar_processada` (N13) sem teste dedicado; opcional: marca a 60:30 do aviso nao conta; `len(marcas)` apos 1000 marcacoes seguidas fica abaixo do total.
+2. Real (inst1) segue bloqueando a promocao para `main`: reinicio duplo com 47869 e pausa natural > 1 h (spec).
+
+---
+## Rodada 1 (historico, HEAD `3e85c94`: FAIL por cobertura)
 
 Verificador: sub-agente independente (autor != verificador), com sensor de discriminação.
 Diff verificado: HEAD `3e85c94` (commits `04f700e` e `3e85c94`), árvore limpa antes e depois (`git diff` vazio ao fim).
