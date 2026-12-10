@@ -224,3 +224,30 @@ UPDATE OFERTA_FILA_CAPTURA SET ST_CAPTURA = '0'
         OR DS_CAPTURA LIKE '%Target closed%' OR DS_CAPTURA LIKE '%Timeout 60000ms exceeded%')
    AND DT_OFERTA >= SYSDATE - 1;
 ```
+
+## Loja não implementada fora do aviso de atraso (BSV-74)
+
+A linha que termina em `loja_nao_implementada` (hoje, Magazine Luiza) fica `ST_CAPTURA = '0'` de propósito
+e é tentada uma vez por execução. Ela não é atraso: não entra no aviso de fila atrasada nem no `[ritmo]`.
+
+- **Lista persistida:** `conf/config.json` → `controle.loja_nao_implementada` (ids em ordem crescente, sem
+  repetição), gravada junto do resto do `controle` (mesma permissão, BSV-60), só quando muda. O monitor a
+  carrega ao ligar e imprime `[monitor] N linha(s) de loja nao implementada fora do aviso de atraso: [ids]`.
+- **O que ela tira:** a idade da mais antiga e o `N pendente(s)` do aviso, `pendentes` e `mais antiga` do
+  `[ritmo]`, e o tempo da tentativa da `media por loja` do `[ritmo]`. A fila não muda: o id continua sendo
+  lido e tentado, e continua `'0'`.
+- **Entra** quando a tentativa termina em `loja_nao_implementada`. **Sai** quando o id é processado com qualquer
+  outro resultado, e quando, na primeira leitura da execução sem `--limite`, não veio entre as pendentes
+  (resolvida à mão ou apagada).
+- **Limpar:** com o robô parado, apagar a chave `controle.loja_nao_implementada` do `config.json`. Na primeira
+  execução seguinte o par de avisos falso ainda pode sair, uma vez.
+
+### Pausa e ritmo no aviso de atraso (emenda de 10/12)
+
+- **Ocorrência de pausa aberta fica fora da medida.** A linha de loja em pausa, ou com a pausa vencida e sem um
+  sucesso que a feche (`registrar_sucesso`), não conta na idade, no `N pendente(s)` nem em `pendentes`/`mais
+  antiga` do `[ritmo]`; conta em `Retidas por pausa` (e na linha `[monitor] N linha(s) retida(s) de loja em pausa`).
+  A loja é a do cache id → loja ou, sem ele, a chave da URL original (`promos.link`). A sonda não mudou. Quando a
+  loja volta, as linhas passam a contar no ato: um `fila atrasada` logo depois do `voltou` é verdadeiro.
+- **`Ritmo da ultima hora`** = processadas (ok + erro + duplicadas) nos últimos 60 min corridos antes do aviso, não
+  o acumulador da hora cheia (que zera na virada). O `[ritmo]` por hora não mudou, nem os textos dos avisos.

@@ -70,6 +70,12 @@ class PausaLojas:
         e = self.lojas.get(loja)
         return bool(e and e.ate is not None and self.agora() < e.ate)
 
+    def ocorrencia_aberta(self, loja):
+        """True da primeira pausa ate um sucesso que a feche (`registrar_sucesso`): inclui a pausa vencida
+        cuja sonda ainda nao deu certo (BSV-74)."""
+        e = self.lojas.get(loja)
+        return bool(e and e.ate is not None)
+
     def reter(self, loja, id_oferta):
         if id_oferta is not None:
             self._e(loja).retidas.add(id_oferta)
