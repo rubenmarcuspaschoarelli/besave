@@ -625,7 +625,10 @@ def _capturar_shopee_api(config, url, captura, img_root):
 
 def _marcar_processada(ritmo):
     """Instante da linha processada (ok/erro/duplicada) para o ritmo dos ultimos 60 min (BSV-74)."""
-    ritmo.setdefault('marcas', []).append(datetime.now())
+    marcas = ritmo.setdefault('marcas', [])
+    agora = datetime.now()
+    marcas[:] = [m for m in marcas if m >= agora - timedelta(minutes=60)]
+    marcas.append(agora)
 
 
 def _processadas_60min(marcas, agora):

@@ -66,7 +66,7 @@ def ambiente(lojas, monkeypatch):
         return [], 0, 0
     a.lote = lote
     a.monitorar = lambda passos, **k: _monitor(lojas, monkeypatch, passos, pausa=pausa, lote=lote,
-                                                relogio=relogio, **k)
+                                                relogio=relogio, pausa_real=True, **k)
     return a
 
 
@@ -142,7 +142,8 @@ def test_ritmo_60_min_corridos_15(ambiente):
     dez = [_row(100 + i, _t(8, 45), 5, URL_AMZ) for i in range(10)]
     cinco = [_row(200 + i, _t(9, 10), 5, URL_AMZ) for i in range(5)]
     velha = _fila_velha_amazon(_t(9, 30))
-    avisos, _ = amb.monitorar([(_t(8, 45), dez), (_t(9, 10), cinco), (_t(9, 30), velha)])
+    # 09:05 sem trabalho: a virada da hora e vista antes do lote das 09:10
+    avisos, _ = amb.monitorar([(_t(8, 45), dez), (_t(9, 5), []), (_t(9, 10), cinco), (_t(9, 30), velha)])
     assert avisos == [
         ("Robo das lojas: fila atrasada: 1 pendente(s), a mais antiga ha 1 h 01 min. "
          "Ritmo da ultima hora: 15 processada(s). Retidas por pausa: 0.")]
@@ -193,3 +194,53 @@ def test_retidas_por_pausa_conta_a_ocorrencia_aberta_no_resumo(ambiente, capsys)
     t = _t(9, 10)
     amb.monitorar([(t, [_row(100 + i, t, 200) for i in range(3)])])
     assert "[monitor] 3 linha(s) retida(s) de loja em pausa (promos.link: 3).\n" in capsys.readouterr().out
+
+
+def test_ritmo_60_min_fronteira_inclusiva(ambiente):
+    amb = ambiente
+    tres = [_row(100 + i, _t(8, 30), 5, URL_AMZ) for i in range(3)]
+    avisos, _ = amb.monitorar([(_t(8, 30), tres), (_t(9, 30), _fila_velha_amazon(_t(9, 30)))])
+    assert avisos[0].endswith("Ritmo da ultima hora: 3 processada(s). Retidas por pausa: 0.")
+
+
+def test_ritmo_conta_erro(lojas, monkeypatch):
+    from test_bsv73_lojas import _DbFalso, _Pagina, _PausaFalsa
+    monkeypatch.setattr(lojas.registry, "resolver_loja", lambda url: "amazon")
+    monkeypatch.setattr(lojas.registry, "get_store", lambda loja: Loja())
+
+    class Rel(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _t(9, 0)
+
+    monkeypatch.setattr(lojas, "datetime", Rel)
+    ritmo = {"tempos": {}, "gravadas": 0, "duplicadas": 0, "erro": 0, "marcas": []}
+    lojas._processar_lote(None, [_row(1, _t(9, 0), 1, URL_AMZ)], _DbFalso(), True, "/img", set(),
+                          _PausaFalsa(), None, _ritmo=ritmo)          # sem pagina: erro
+    lojas._processar_lote(_Pagina(), [_row(2, _t(9, 0), 1, URL_AMZ)], _DbFalso(), True, "/img", set(),
+                          _PausaFalsa(), None, _ritmo=ritmo)          # ok
+    assert (ritmo["erro"], ritmo["gravadas"]) == (1, 1)
+    assert lojas._processadas_60min(ritmo["marcas"], _t(9, 30)) == 2
+
+
+def test_retidas_do_aviso_somam_em_pausa_e_vencida(ambiente):
+    """_sem_lojas_em_pausa real: 4 em pausa (promos.link) + 1 amazon antiga -> Retidas por pausa: 4."""
+    amb = ambiente
+    amb.abrir_pausa()
+    t = _t(8, 30)                                   # pausa ate 09:03: em pausa
+    fila = [_row(100 + i, t, 200) for i in range(4)] + _fila_velha_amazon(t)
+    avisos, _ = amb.monitorar([(t, fila)])
+    assert avisos == [
+        ("Robo das lojas: fila atrasada: 1 pendente(s), a mais antiga ha 1 h 01 min. "
+         "Ritmo da ultima hora: 0 processada(s). Retidas por pausa: 4.")]
+
+
+def test_loja_da_linha_usa_o_cache_antes_da_url(ambiente):
+    amb = ambiente
+    for _ in range(bloqueio.SEGUIDOS):
+        amb.pausa.registrar_bloqueio("amazon", bloqueio.REDIRECIONAMENTO, 1)
+    rows = [_row(1, _t(9, 0), 200)]
+    contam, abertas = amb.lojas._sem_ocorrencia_de_pausa(rows, amb.pausa, None, {1: "amazon"})
+    assert contam == [] and abertas == {"amazon": 1}
+    contam, abertas = amb.lojas._sem_ocorrencia_de_pausa(rows, amb.pausa, None, {})
+    assert contam == rows and abertas == {}         # sem cache: chave da URL (promos.link), livre

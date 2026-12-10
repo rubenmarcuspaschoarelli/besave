@@ -46,7 +46,7 @@ def lote_real(lojas, monkeypatch):
 
 
 def _monitor(lojas, monkeypatch, passos, limite=0, alerta_min=60.0, filtra=True, avisos=None,
-             pausa=None, lote=None, relogio=None):
+             pausa=None, lote=None, relogio=None, pausa_real=False):
     """Roda _monitorar com relogio simulado. `passos` = [(agora, linhas_da_fila)]; a leitura
     tira os adiados como a real. Devolve (avisos, tentativas[id]->n)."""
     avisos = [] if avisos is None else avisos
@@ -79,7 +79,8 @@ def _monitor(lojas, monkeypatch, passos, limite=0, alerta_min=60.0, filtra=True,
 
     monkeypatch.setattr(lojas, "datetime", Rel)
     monkeypatch.setattr(lojas, "_ler_pendentes_resiliente", ler)
-    monkeypatch.setattr(lojas, "_sem_lojas_em_pausa", lambda rows, p, r, c=None: (rows, {}))
+    if not pausa_real:
+        monkeypatch.setattr(lojas, "_sem_lojas_em_pausa", lambda rows, p, r, c=None: (rows, {}))
     monkeypatch.setattr(lojas, "_pausa_padrao", lambda: pausa or _PausaSemOcorrencia())
     monkeypatch.setattr(lojas, "_processar_lote", lote_envolto)
     monkeypatch.setattr(lojas, "_gravar_csv", lambda *a, **k: None)
@@ -248,3 +249,9 @@ def test_estado_preserva_a_permissao(tmp_path, original):
     caminho = _config(tmp_path, original)
     estado.gravar_loja_nao_implementada([47869], caminho)
     assert stat.S_IMODE(os.stat(caminho).st_mode) == original
+
+
+def test_poda_grava_na_hora_mesmo_com_primeira_leitura_vazia(lote_real, monkeypatch):
+    lote_real.nao_impl_gravada[:] = [40000]
+    _monitor(lote_real, monkeypatch, [(AGORA, [])])
+    assert lote_real.nao_impl_gravada == []
