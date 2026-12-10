@@ -1,4 +1,4 @@
-# BSV-74 · Robô das lojas: linha de loja não implementada não dispara o aviso de fila atrasada
+# BSV-74 · Robô das lojas: linha de loja não implementada não dispara o aviso de fila atrasada (+ emenda de 10/12: loja em pausa)
 
 **Papel:** Python · **Pasta:** `tools/capture-store-pages/` (+ `tools/tests/test_*_lojas.py`) ·
 **Roda em:** inst1 (`besave-captura-lojas`) · **Depende de:** BSV-73 (em `develop`), BSV-60. Lições 14, 29
@@ -74,6 +74,55 @@ e, um minuto depois, `Robo das lojas: fila em dia (ficou atrasada ~1 min).` Os d
   3. Segundo reinício: nenhum aviso de atraso nem `fila em dia` na partida; a linha da Saída 5 aparece.
   4. O `[ritmo]` da hora seguinte não traz `magazineluiza` na média por loja.
   5. Evidência redigida (regra 11): sem URL de afiliado, IP, caminho com usuário, token ou chat_id.
+
+## Emenda de 10/12 — aviso de atraso com loja em pausa (teste real da BSV-73)
+Entra na mesma branch e na mesma PR da BSV-74 (o commit `4cbad62` fica; a emenda vem em commits seguintes).
+
+### Contexto
+Na manhã de 10/12 o túnel residencial ficou fora (00:02–09:03, PC dormindo) e `promos.link` passou a noite em pausa
+(`redirecionamento_indisponivel`, 40–47 linhas retidas). O log mostrou, a cada hora:
+
+- `08:59:40` `[ritmo] 08:00-08:59: processadas 24 ...` e, no mesmo segundo,
+  `Robo das lojas: fila atrasada: 42 pendente(s), a mais antiga ha 3 h 25 min. Ritmo da ultima hora: 0 processada(s). Retidas por pausa: 0.`
+- `09:02:42` `Robo das lojas: fila em dia (ficou atrasada ~0 min).` — com as 42 ainda paradas.
+
+Três defeitos da BSV-73:
+1. **Pausa vencida conta como fila normal.** Quando a pausa vence (`PausaLojas.em_pausa` → `False`), as retidas
+   voltam ao lote e entram na medida do atraso até a sonda falhar e a pausa recomeçar. Resultado: um par falso
+   `fila atrasada` / `fila em dia` por hora enquanto a pausa durar, e o `fila em dia` mente.
+2. **`Ritmo da ultima hora` zera na virada.** O texto usa o acumulador da hora corrente, que acabou de ser zerado:
+   `0 processada(s)` logo depois de uma hora com 24.
+3. **`Retidas por pausa: 0`** no mesmo instante, com 40 retidas: mesma causa do item 1.
+
+### Saídas
+7. **Ocorrência de pausa aberta fica fora da medida.** Linha de loja com ocorrência de pausa aberta (em pausa **ou**
+   com a pausa vencida e ainda sem sucesso que a feche, `registrar_sucesso`) não conta na idade, no `N pendente(s)`
+   nem nos `pendentes`/`mais antiga` do `[ritmo]`, e conta em `Retidas por pausa`. A loja é a resolvida (cache
+   id → loja da BSV-73) ou, sem ela, a chave da URL original (`promos.link`). A sonda continua como hoje (Saída 1 da
+   BSV-73); só a medida muda.
+   - Loja que volta (`voltou`): as linhas dela passam a contar no ato. Se estão velhas, o `fila atrasada` que sai é
+     verdadeiro (a fila está recuperando) e é esperado.
+8. **Ritmo da última hora = últimos 60 minutos corridos.** `Ritmo da ultima hora: P processada(s)` conta as
+   processadas (ok + erro + duplicadas, como o `processadas` do `[ritmo]`) nos 60 minutos antes do aviso, sem zerar na
+   virada da hora. O `[ritmo]` por hora cheia não muda.
+9. **Textos não mudam.** Os três textos da BSV-73 (`fila atrasada`, `fila em dia`, `[ritmo]`) seguem iguais; muda só o
+   que entra nos números.
+
+### Critério de aceite (emenda)
+- Testes com relógio simulado, exercitando o laço do monitor com fakes (não inspeção de código):
+  - **o caso de 10/12:** 42 linhas `promos.link` de 3 h, pausa vencendo às 09:02, sonda falhando → nenhum
+    `fila atrasada` nem `fila em dia` em 3 horas simuladas; uma linha de outra loja com 61 min no meio → aviso inteiro
+    com `N` = 1 e `Retidas por pausa: 42`;
+  - sonda com sucesso (`voltou`) e linhas de 3 h → `fila atrasada` inteiro no ato; processadas → `fila em dia` inteiro;
+  - virada da hora: 24 processadas entre 08:00 e 08:59, aviso às 08:59:40 → `Ritmo da ultima hora: 24 processada(s)`;
+    aviso às 09:30 com 5 processadas depois das 09:00 e 10 entre 08:30 e 08:59 → `15`;
+  - mutantes: pausa vencida volta a contar (o defeito de hoje); ritmo pelo acumulador da hora; retidas contadas só com
+    `em_pausa`; duplicadas fora do ritmo.
+- Suíte inteira do job `tools` e `ruff` verdes.
+- **Real (inst1; junto com o real da BSV-74, bloqueia a promoção para `main`):** na próxima pausa natural com mais de
+  1 hora (túnel ou Mercado Livre), nenhum par `fila atrasada`/`fila em dia` por hora no log enquanto ela dura, e o
+  `Retidas por pausa` do aviso que sair bate com a linha de resumo das retidas. Sem pausa natural em 3 dias, o dono
+  decide se promove só com os testes.
 
 ## Definition of done
 PR para `develop` com código, testes, README, `validation.md` do Verifier independente (sensor de discriminação) e
