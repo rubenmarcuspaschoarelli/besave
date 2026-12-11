@@ -204,6 +204,33 @@ Start-ScheduledTask -TaskName 'besave-tunel-residencial'
   `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' --proxy socks5h://127.0.0.1:1080 https://amzn.promos.link/<codigo>`
   → `302 https://www.amazon.com.br/...`.
 
+## Robô das lojas: pausa não atrasa a fila, MANUAL na frente e aviso de atraso (BSV-73)
+
+Quatro melhorias ao modo `--monitorar`:
+
+**1. Loja em pausa não repete o redirect a cada varredura.** O robô mantém um cache
+`id_oferta → loja` em memória: após a primeira resolução (via proxy) a loja fica gravada
+e `_sem_lojas_em_pausa` a usa nas varreduras seguintes sem chamar `curl` de novo. No log:
+`[monitor] N linha(s) retida(s) de loja em pausa (mercadolivre: N, shopee: N).`
+
+**2. Linhas MANUAL entram antes das demais.** A fila é ordenada por
+`CASE WHEN DS_TIPO_ORIGEM = 'MANUAL' THEN 0 ELSE 1 END, ID_OFERTA`. Uma captura
+manual pedida pela operação nunca fica atrás das automáticas.
+
+**3. Aviso de fila atrasada.** Quando (fora da janela noturna) a oferta mais antiga na fila
+tem mais de `monitor.atraso_alerta_min` minutos (padrão 60), chega no Telegram:
+`Robo das lojas: fila atrasada: N pendente(s), a mais antiga ha X h YY min. Ritmo da
+ultima hora: P processada(s). Retidas por pausa: R.`
+Lembrete a cada `monitor.atraso_lembrete_min` minutos (padrão 120). Quando a fila
+normaliza: `Robo das lojas: fila em dia (ficou atrasada ~M min).` Dentro da janela
+noturna o estado de alerta é zerado. Configurar em `monitor.atraso_alerta_min` e
+`monitor.atraso_lembrete_min` no `conf/config.json`.
+
+**4. Ritmo por hora no log.** A cada virada de hora uma linha resume a hora anterior:
+`[ritmo] HH:00-HH:59: processadas P (ok A, erro E, duplicadas D), retidas R, pendentes N,
+mais antiga M min, media por loja: mercadolivre Xs, shopee Xs.`
+Aparece em `capture-store-pages/destino/log/main_monitorar.log`.
+
 ## Parar
 
 ```bash

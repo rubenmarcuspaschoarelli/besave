@@ -150,7 +150,7 @@ def test_monitor_recupera_pendentes_no_comeco_de_cada_volta(lojas, monkeypatch):
     monkeypatch.setattr(lojas, "_varrer_validade", lambda db: None)
     monkeypatch.setattr(lojas, "_esperar", lambda s: None)
 
-    def ler(db, ultimo, limite, adiados):
+    def ler(db, ultimo, limite, adiados, manual_primeiro=False):
         chamadas.append("ler")
         if chamadas.count("ler") == 2:
             raise KeyboardInterrupt

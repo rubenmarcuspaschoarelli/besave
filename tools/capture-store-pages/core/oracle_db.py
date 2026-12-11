@@ -425,18 +425,24 @@ class OracleDB:
 
     # -- leitura da fila ------------------------------------------------------
     @_reconecta
-    def ler_fila(self, ultimo_id=0, limite=0):
+    def ler_fila(self, ultimo_id=0, limite=0, manual_primeiro=False):
         """
         Linhas pendentes: ST_CAPTURA = '0' AND ID_OFERTA > ultimo_id, em ordem de
-        ID. `limite` > 0 corta o lote (util para testes). Retorna lista de dicts
-        com as chaves de COLUNAS_FILA.
+        ID. `limite` > 0 corta o lote (util para testes). `manual_primeiro=True`
+        coloca DS_TIPO_ORIGEM='MANUAL' na frente (apenas --monitorar; modo lote
+        usa ID_OFERTA para nao quebrar o ponteiro). Retorna lista de dicts com as
+        chaves de COLUNAS_FILA.
         """
         if self._conn is None:
             raise ErroSemConexao("sem conexao Oracle")
         cols = ", ".join(COLUNAS_FILA)
+        order = (
+            "CASE WHEN DS_TIPO_ORIGEM = 'MANUAL' THEN 0 ELSE 1 END, ID_OFERTA"
+            if manual_primeiro else "ID_OFERTA"
+        )
         sql = (f"SELECT {cols} FROM OFERTA_FILA_CAPTURA "
                f"WHERE ST_CAPTURA = '{ST_PENDENTE}' AND ID_OFERTA > :ultimo_id "
-               f"ORDER BY ID_OFERTA")
+               f"ORDER BY {order}")
         if limite and limite > 0:
             # ROWNUM tem que ser aplicado DEPOIS do ORDER BY -> subquery.
             sql = f"SELECT * FROM ({sql}) WHERE ROWNUM <= :limite"

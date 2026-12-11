@@ -66,6 +66,14 @@ def lojas(monkeypatch):
                         lambda ids: mod.pendentes.__setitem__(slice(None), sorted(ids)))
     monkeypatch.setattr(mod.estado, "adicionar_publicacao_pendente",
                         lambda i: mod.pendentes.append(i) if i not in mod.pendentes else None)
+    mod.nao_impl_gravada = []
+    mod.nao_impl_gravacoes = []
+    monkeypatch.setattr(mod.estado, "ler_loja_nao_implementada", lambda: sorted(mod.nao_impl_gravada))
+
+    def _gravar_nao_impl(ids):
+        mod.nao_impl_gravada[:] = sorted(ids)
+        mod.nao_impl_gravacoes.append(sorted(ids))
+    monkeypatch.setattr(mod.estado, "gravar_loja_nao_implementada", _gravar_nao_impl)
     yield mod
     for nome in set(sys.modules) - antes:
         if nome != "core.janela":
