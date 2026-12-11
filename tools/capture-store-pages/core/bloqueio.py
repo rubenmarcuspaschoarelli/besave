@@ -51,6 +51,7 @@ class _Estado:
         self.alertado_em = None
         self.retidas = set()     # ids seguros em '0' nesta ocorrencia
         self.detalhe = ''        # motivo da API (SHOPEE_API), sem credencial
+        self.porta = None        # ultima medida da porta do proxy nesta ocorrencia (BSV-75)
 
 
 class PausaLojas:
@@ -100,6 +101,7 @@ class PausaLojas:
             return
         e.ate = agora + self.pausa
         e.desde = e.alertado_em = agora
+        e.porta = None
         e.retidas.update(i for i in restantes if i is not None)
         if motivo == REDIRECIONAMENTO:
             self.avisar(f'Robo das lojas: {self._rotulo(loja)} em pausa: túnel residencial fora? '
@@ -132,6 +134,23 @@ class PausaLojas:
             self.avisar(f'Robo das lojas: {self._rotulo(loja)} voltou (ficou em pausa ~{minutos:.0f} min, '
                         f'{len(e.retidas)} linha(s) retida(s) voltam a ser processadas).')
         self.lojas[loja] = _Estado()
+
+    def chaves_redirecionamento(self):
+        """Chaves com ocorrencia de pausa aberta pelo redirect do proxy (BSV-75)."""
+        return [loja for loja, e in self.lojas.items() if e.ate is not None and e.motivo == REDIRECIONAMENTO]
+
+    def medir_tunel(self, loja, porta):
+        """Guarda a medida da porta do proxy na ocorrencia (`aberta`/`fechada`). So a virada
+        fechada -> aberta vence a pausa na hora; a proxima linha da chave e a sonda de sempre (BSV-75)."""
+        e = self.lojas.get(loja)
+        if e is None or e.ate is None or e.motivo != REDIRECIONAMENTO:
+            return False
+        anterior, e.porta = e.porta, porta
+        if not (anterior == 'fechada' and porta == 'aberta'):
+            return False
+        e.ate = min(e.ate, self.agora())
+        print(f'[bloqueio] {loja}: tunel de volta (proxy aceita conexao); pausa encerrada antes do prazo.')
+        return True
 
     def lembrar(self):
         agora = self.agora()
