@@ -560,6 +560,18 @@ def _chave_pausa(url, redir):
     return (redir.dominio(url) if redir else None) or redirecionamento.host_sem_www(url) or None
 
 
+def _sondar_tunel(pausa, redir):
+    """Pausa do redirect aberta: mede a porta do proxy; a virada fechada -> aberta encerra a pausa (BSV-75)."""
+    chaves = pausa.chaves_redirecionamento()
+    if not chaves:
+        return
+    porta = redirecionamento.sondar_porta(redir)
+    if porta is None:
+        return
+    for chave in chaves:
+        pausa.medir_tunel(chave, porta)
+
+
 def _redirecionar(url, redir, pausa, row, rows_seguintes, captura):
     """Encurtador da lista de redirecionamento (BSV-58): resolve o redirect pelo proxy residencial.
 
@@ -1363,6 +1375,7 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 vistas = {r.get('ID_OFERTA') for r in rows}
                 nao_impl &= vistas  # resolvida a mao ou apagada: sai da lista
                 salvar_nao_impl()
+            _sondar_tunel(pausa, redir)  # tunel de volta encerra a pausa do redirect na hora (BSV-75)
             rows, retidas = _sem_lojas_em_pausa(rows, pausa, redir, cache_lojas)
             # Ocorrencia de pausa aberta (inclui pausa vencida sem sucesso) sai da medida e conta
             # como retida; o lote segue com elas, a sonda e a de sempre (BSV-74).
