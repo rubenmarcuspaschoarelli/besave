@@ -1,5 +1,7 @@
 # BSV-77 — validation.md
 
+**Result:** PASS
+
 **Veredito:** PASS (ciclo de correção 1, código de produção inalterado, testes e gates). As lacunas L1 e L2 do ciclo 0
 foram fechadas com testes em `e3d1325`; os mutantes `k` e `r` agora morrem; 17/17 mutantes mortos no total. A promoção
 para `main` continua bloqueada pelo teste real na inst1 (ver §5).
