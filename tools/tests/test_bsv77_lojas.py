@@ -246,6 +246,25 @@ def test_invalido_vira_24_com_warn(amb, mon, capsys, valor, repr_):  # noqa: F81
     assert texto_descarte(1, 1) in out
 
 
+def test_valor_relido_a_cada_varredura(amb, mon, capsys):  # noqa: F811
+    """O dono baixa o valor sem reiniciar o robo: a varredura seguinte ja usa o novo."""
+    pausar(amb)
+    fila = [linha(11, curto(11), S - hs(7))]
+
+    def baixar():
+        amb.cfg["redirecionamento"]["descartar_retidas_horas"] = 6
+    db = mon.rodar([(S, fila), (S + 3 * MIN, fila, baixar)])
+    assert db.erros == [(11, "descartada_tunel_6h")]
+    assert texto_descarte(1, 0, n=6) in capsys.readouterr().out
+
+
+def test_dt_captacao_nula_nao_e_descartada(amb, mon, capsys):  # noqa: F811
+    pausar(amb)
+    db = mon.rodar([(S, [linha(11, curto(11), None), linha(12, curto(12), S - hs(25))])])
+    assert db.erros == [(12, "descartada_tunel_24h")]
+    assert texto_descarte(1, 1) in capsys.readouterr().out
+
+
 def test_ler_descartar_horas_unidade(lojas):
     ler = lojas.redirecionamento.ler_descartar_horas
     assert ler({}) == (24, None)
