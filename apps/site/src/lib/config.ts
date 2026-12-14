@@ -7,6 +7,8 @@ export type Flag = BotaoTopo | 'social';
 
 export interface Config {
 	canal: string;
+	/** Canal do WhatsApp; `null` ou vazio = nada aparece. */
+	canalWhatsapp: string | null;
 	redes: Record<Rede, string | null>;
 	apps: Record<App, string | null>;
 	flags: Record<Flag, boolean>;
@@ -14,6 +16,7 @@ export interface Config {
 
 export const CONFIG: Config = {
 	canal: 'https://t.me/besaveofertas',
+	canalWhatsapp: 'https://whatsapp.com/channel/0029VbEA9JxCnA81tf7PKY3T',
 	redes: { x: null, facebook: null, instagram: null, youtube: null, discord: null },
 	apps: { android: null, ios: null },
 	flags: { postar: false, notificacoes: false, entrar: false, social: false }
