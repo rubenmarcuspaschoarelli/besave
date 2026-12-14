@@ -36,7 +36,9 @@
     "dominios": ["promos.link"],
     "timeout_segundos": 20,
     "max_saltos": 5,
-    "_obs": "Encurtadores que bloqueiam o IP da VPS (BSV-58): so o redirect deles sai pelo tunel do PC (tools/vps/tunel_residencial.ps1). Casa por sufixo de rotulo (promos.link vale para amzn.promos.link). Sem o bloco ou com dominios vazio = fluxo antigo."
+    "descartar_retidas_horas": 24,
+    "_obs_descarte": "BSV-77: com a pausa do tunel aberta, linha desses dominios retida ha mais de descartar_retidas_horas horas (DT_CAPTACAO) vira ST_CAPTURA=9, DS_CAPTURA=descartada_tunel_<N>h; MANUAL nunca. Padrao 24; 0 desliga; invalido = 24 com WARN. Relido a cada varredura.",
+    "_obs":"Encurtadores que bloqueiam o IP da VPS (BSV-58): so o redirect deles sai pelo tunel do PC (tools/vps/tunel_residencial.ps1). Casa por sufixo de rotulo (promos.link vale para amzn.promos.link). Sem o bloco ou com dominios vazio = fluxo antigo."
   },
   "alerta": {
     "telegram_token": "",

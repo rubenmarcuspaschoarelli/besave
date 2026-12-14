@@ -52,6 +52,15 @@ class _Estado:
         self.retidas = set()     # ids seguros em '0' nesta ocorrencia
         self.detalhe = ''        # motivo da API (SHOPEE_API), sem credencial
         self.porta = None        # ultima medida da porta do proxy nesta ocorrencia (BSV-75)
+        self.descartadas = 0     # retidas descartadas por idade nesta ocorrencia (BSV-77)
+        self.descarte_horas = 0
+
+
+def _frase_descarte(e):
+    """Fim do lembrete e do `voltou` quando a ocorrencia descartou linhas (BSV-77); '' sem descarte."""
+    if not e.descartadas:
+        return ''
+    return f' {e.descartadas} descartada(s) por ter(em) mais de {e.descarte_horas} h.'
 
 
 class PausaLojas:
@@ -80,6 +89,15 @@ class PausaLojas:
     def reter(self, loja, id_oferta):
         if id_oferta is not None:
             self._e(loja).retidas.add(id_oferta)
+
+    def descartar(self, loja, id_oferta, horas):
+        """Retida descartada por idade (BSV-77): sai das retidas e entra no total da ocorrencia."""
+        e = self.lojas.get(loja)
+        if e is None:
+            return
+        e.retidas.discard(id_oferta)
+        e.descartadas += 1
+        e.descarte_horas = horas
 
     def _rotulo(self, loja):
         return self.nome(loja) or loja
@@ -132,7 +150,7 @@ class PausaLojas:
         if e.ate is not None:
             minutos = (self.agora() - e.desde).total_seconds() / 60
             self.avisar(f'Robo das lojas: {self._rotulo(loja)} voltou (ficou em pausa ~{minutos:.0f} min, '
-                        f'{len(e.retidas)} linha(s) retida(s) voltam a ser processadas).')
+                        f'{len(e.retidas)} linha(s) retida(s) voltam a ser processadas).{_frase_descarte(e)}')
         self.lojas[loja] = _Estado()
 
     def chaves_redirecionamento(self):
@@ -161,7 +179,7 @@ class PausaLojas:
                 if e.motivo == REDIRECIONAMENTO:
                     self.avisar(f'Robo das lojas: {self._rotulo(loja)} continua em pausa ha {horas:.0f} h '
                                 f'(túnel residencial fora?, {len(e.retidas)} linha(s) retida(s)). '
-                                'Conferir o tunel_residencial.ps1 no PC.')
+                                f'Conferir o tunel_residencial.ps1 no PC.{_frase_descarte(e)}')
                     continue
                 if e.motivo == SHOPEE_API:
                     self.avisar(f'Robo das lojas: {self._rotulo(loja)} continua em pausa ha {horas:.0f} h '
