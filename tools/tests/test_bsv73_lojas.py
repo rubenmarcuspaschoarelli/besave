@@ -32,6 +32,9 @@ class _PausaFalsa:
 
     def lembrar(self): pass
 
+    def chaves_redirecionamento(self):
+        return []  # sem pausa do redirect (BSV-75)
+
 
 def _row(id_oferta, url="https://amazon.com.br/p/1", dt_captacao=None, tipo_origem=None):
     r = {"ID_OFERTA": id_oferta, "url": url}

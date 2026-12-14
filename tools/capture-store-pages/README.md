@@ -251,3 +251,25 @@ e é tentada uma vez por execução. Ela não é atraso: não entra no aviso de 
   loja volta, as linhas passam a contar no ato: um `fila atrasada` logo depois do `voltou` é verdadeiro.
 - **`Ritmo da ultima hora`** = processadas (ok + erro + duplicadas) nos últimos 60 min corridos antes do aviso, não
   o acumulador da hora cheia (que zera na virada). O `[ritmo]` por hora não mudou, nem os textos dos avisos.
+
+## Pausa do redirect termina quando o túnel volta (BSV-75)
+
+Os links `promos.link` só resolvem pelo proxy SOCKS do túnel residencial (BSV-58). Com o túnel fora, o redirect
+falha (`proxy_indisponivel`) e a chave `promos.link` pausa por `bloqueio.pausa_minutos`. Antes, a pausa só acabava
+no prazo, mesmo com o túnel de volta (10 e 11/12: 40–60 min perdidos depois de o PC acordar).
+
+- **Sonda da porta.** A cada varredura do monitor, se há ocorrência de pausa aberta com motivo `redirecionamento`, o
+  robô abre uma conexão TCP com o host e a porta de `redirecionamento.proxy` (timeout 2 s, nada é enviado) e fecha.
+  Com o túnel fora o `sshd` da inst1 não escuta na porta (`fechada`); com ele de pé, aceita (`aberta`). Sem `proxy`
+  ou sem porta legível, não testa: vale o prazo. Pausa de outro motivo (`pagina`, `afiliado`, `cloudflare`,
+  `shopee_api`) não testa nada.
+- **Só a virada conta.** A medida é guardada por ocorrência de pausa; a primeira só registra. Quando passa de
+  `fechada` para `aberta`, a pausa vence na hora e o log mostra
+  `[bloqueio] promos.link: tunel de volta (proxy aceita conexao); pausa encerrada antes do prazo.`
+  A próxima linha da chave é a sonda de sempre (BSV-55): sucesso → `voltou`; falha → nova pausa, e só outra virada
+  `fechada` → `aberta` antecipa de novo. Porta sempre aberta (o redirect falhou por `bloqueado` ou o PC está sem
+  internet) não tem virada: a pausa dura o prazo, sem sonda a cada 3 min.
+- **Janela noturna:** a sonda roda só nas varreduras, no ritmo da janela.
+- Não toca no banco nem no navegador; o valor de `proxy` nunca vai para o log.
+- **Dormir o PC continua parando o `promos.link`** enquanto ele dorme: a sonda só encurta a espera depois que o
+  `tunel_residencial.ps1` reconecta.

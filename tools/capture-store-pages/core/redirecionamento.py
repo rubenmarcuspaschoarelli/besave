@@ -9,6 +9,7 @@ O valor de `proxy` e o stderr do curl nunca vao para log. So stdlib + `curl` do 
 """
 
 import os
+import socket
 import subprocess
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -18,6 +19,9 @@ BLOQUEADO = 'bloqueado'
 SEM_REDIRECT = 'sem_redirect'
 
 CODIGOS_BLOQUEIO = {403, 429, 503}
+ABERTA = 'aberta'      # porta do proxy aceita conexao: tunel de pe (BSV-75)
+FECHADA = 'fechada'
+TIMEOUT_PORTA = 2
 TIMEOUT_PADRAO = 20
 MAX_SALTOS_PADRAO = 5
 
@@ -122,6 +126,35 @@ def resolver(url, config, executar=None):
             return destino, None
         atual = destino
     return None, SEM_REDIRECT
+
+
+def endereco_proxy(config):
+    """(host, porta) de `proxy`; None sem proxy ou sem porta legivel."""
+    if config is None or not config.proxy:
+        return None
+    try:
+        u = urlparse(config.proxy)
+        nome, porta = u.hostname, u.port
+    except ValueError:
+        return None
+    return (nome, porta) if nome and porta else None
+
+
+def sondar_porta(config, conectar=None):
+    """ABERTA ou FECHADA para a porta do proxy (conexao TCP, nada enviado); None = nao testa (BSV-75)."""
+    endereco = endereco_proxy(config)
+    if endereco is None:
+        return None
+    conectar = conectar or socket.create_connection
+    try:
+        conexao = conectar(endereco, timeout=TIMEOUT_PORTA)
+    except OSError:
+        return FECHADA
+    try:
+        conexao.close()
+    except OSError:
+        pass
+    return ABERTA
 
 
 def pagina_bloqueada_cloudflare(page):
