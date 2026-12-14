@@ -25,6 +25,13 @@ describe('config', () => {
 		});
 	});
 
+	it('canal do WhatsApp; vazio ou null não gera link', () => {
+		expect(CONFIG.canalWhatsapp).toBe('https://whatsapp.com/channel/0029VbEA9JxCnA81tf7PKY3T');
+		expect(comLink({ whatsapp: CONFIG.canalWhatsapp })).toHaveLength(1);
+		expect(comLink({ whatsapp: null })).toEqual([]);
+		expect(comLink({ whatsapp: ' ' })).toEqual([]);
+	});
+
 	// CFG-01
 	it('esconde redes e apps sem link', () => {
 		expect(comLink(CONFIG.redes)).toEqual([]);
