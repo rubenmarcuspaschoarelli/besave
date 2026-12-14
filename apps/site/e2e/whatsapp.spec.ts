@@ -26,6 +26,10 @@ for (const rota of ['/', '/elas/']) {
 			'href',
 			LINK
 		);
+		await expect(rodape.getByRole('link', { name: 'Canal do WhatsApp' })).toHaveAttribute(
+			'rel',
+			'noopener'
+		);
 		const itens = await rodape.locator('li a').allTextContents();
 		expect(itens.indexOf('Canal do WhatsApp')).toBe(itens.indexOf('Canal do Telegram') + 1);
 
