@@ -1273,6 +1273,51 @@ def _sem_lojas_em_pausa(rows, pausa, redir=None, cache_lojas=None):
     return ficam, retidas
 
 
+def _descartar_retidas(rows, db, pausa, redir, nao_impl, horas, agora, cache_lojas=None):
+    """Descarta ('9', `descartada_tunel_<N>h`) a pendente retida pela pausa do tunel ha mais de `horas` (BSV-77).
+
+    Chave da URL de origem (nao o cache id -> loja); so ocorrencia aberta de REDIRECIONAMENTO; nunca MANUAL
+    nem id de loja nao implementada. Falha ao gravar: WARN e a linha segue retida. Devolve as que ficam.
+    """
+    chaves = set(pausa.chaves_redirecionamento())
+    if not horas or not chaves:
+        return rows
+    n = int(horas)
+    motivo = f'descartada_tunel_{n}h'
+    corte = timedelta(hours=horas)
+    ficam = []
+    contas = {}  # chave -> [descartadas, seguem retidas]
+    for r in rows:
+        chave = _chave_pausa((r.get('url') or '').strip(), redir)
+        if chave not in chaves:
+            ficam.append(r)
+            continue
+        conta = contas.setdefault(chave, [0, 0])
+        id_oferta = r.get('ID_OFERTA')
+        dt = r.get('DT_CAPTACAO')
+        manual = str(r.get('DS_TIPO_ORIGEM') or '').strip().upper() == 'MANUAL'
+        if (id_oferta is not None and dt is not None and agora - dt > corte
+                and not manual and id_oferta not in nao_impl):
+            try:
+                ok, erro = db.marcar_erro(id_oferta, motivo, None)
+            except Exception as e:  # noqa: BLE001 - a linha segue retida; o ciclo nao para
+                ok, erro = False, type(e).__name__
+            if ok:
+                pausa.descartar(chave, id_oferta, n)
+                if cache_lojas is not None:
+                    cache_lojas.pop(id_oferta, None)
+                conta[0] += 1
+                continue
+            print(f'[WARN] [descarte] linha {id_oferta}: falha ao gravar ST_CAPTURA=9 ({erro}); segue retida.')
+        conta[1] += 1
+        ficam.append(r)
+    for chave, (descartadas, seguem) in sorted(contas.items()):
+        if descartadas:
+            print(f'[descarte] {chave}: {descartadas} linha(s) retida(s) ha mais de {n} h descartada(s) '
+                  f'(ST_CAPTURA=9, DS_CAPTURA={motivo}); {seguem} seguem retidas.')
+    return ficam
+
+
 def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=None, sessao=None):
     """Varre a fila ate o usuario interromper (Ctrl+C).
 
@@ -1314,6 +1359,7 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
     redir = _redir_padrao()
     print(redirecionamento.descrever(redir))
     cache_lojas = {}  # id_oferta -> loja resolvida; evita redirect repetido (BSV-73)
+    aviso_descarte = None  # WARN de descartar_retidas_horas invalido sai uma vez por valor (BSV-77)
     # Persistida: sem ela o aviso de atraso mente a cada reinicio (BSV-74).
     nao_impl = set(estado.ler_loja_nao_implementada())
     nao_impl_gravada = sorted(nao_impl)
@@ -1376,6 +1422,13 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 nao_impl &= vistas  # resolvida a mao ou apagada: sai da lista
                 salvar_nao_impl()
             _sondar_tunel(pausa, redir)  # tunel de volta encerra a pausa do redirect na hora (BSV-75)
+            # Retida pela pausa do tunel ha mais de N h ja passou: sai da fila (BSV-77).
+            horas_descarte, aviso = redirecionamento.ler_descartar_horas(estado._ler_config())
+            if aviso and aviso != aviso_descarte:
+                print(aviso)
+            aviso_descarte = aviso
+            rows = _descartar_retidas(rows, db, pausa, redir, nao_impl, horas_descarte, datetime.now(),
+                                      cache_lojas)
             rows, retidas = _sem_lojas_em_pausa(rows, pausa, redir, cache_lojas)
             # Ocorrencia de pausa aberta (inclui pausa vencida sem sucesso) sai da medida e conta
             # como retida; o lote segue com elas, a sonda e a de sempre (BSV-74).
