@@ -58,6 +58,9 @@ class BaseStore:
     #      depende de clique, e clique em galeria de loja grande e frageil --
     #      foi assim que a Amazon parou de baixar imagem em 10/09/2026.
     img_urls_json_attr = None
+    # Captura 'ok' sem nenhuma foto conta para o aviso de galeria trocada
+    # (BSV-78, core/sem_foto.py). Fica False nas lojas genericas (schemaorg).
+    avisar_sem_foto = False
 
     # Espera pos-navegacao: seletor que indica que a pagina do produto carregou
     # (SPA), e um tempo extra fixo (ms). Amazon nao precisa; Shopee sim.
@@ -318,10 +321,15 @@ class BaseStore:
         # foto passariam como imagens diferentes.
         os.makedirs(folder, exist_ok=True)
         imgs = page.locator(self.img_urls_selector)
+        brutas = [self._url_do_elemento(imgs.nth(i)) for i in range(imgs.count())]
+        return self._baixar_urls(brutas, folder)
+
+    def _baixar_urls(self, brutas, folder):
+        """Baixa as URLs lidas da galeria, na ordem: normaliza, deduplica,
+        pula data: e vazio. Devolve quantas viraram arquivo."""
         vistos = []
         counter = 0
-        for i in range(imgs.count()):
-            bruta = self._url_do_elemento(imgs.nth(i))
+        for bruta in brutas:
             url = self.normalizar_url_imagem(bruta)
             limpo = url.split('?')[0]
             if not url or limpo.startswith('data:') or limpo in vistos:

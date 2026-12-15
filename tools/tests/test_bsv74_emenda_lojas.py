@@ -45,7 +45,7 @@ def ambiente(lojas, monkeypatch):
     a.abrir_pausa = abrir_pausa
 
     def lote(page, rows, db, atualiza, img, adiados=None, pausa_=None, redir=None, cache_lojas=None,
-             _ritmo=None, nao_impl=None):
+             _ritmo=None, nao_impl=None, sem_foto=None):
         """Mesmo contrato de _redirecionar: em pausa retem; vencida, a 1a linha e a sonda."""
         for r in rows:
             if "promos.link" in r["url"]:

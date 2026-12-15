@@ -273,3 +273,65 @@ no prazo, mesmo com o túnel de volta (10 e 11/12: 40–60 min perdidos depois d
 - Não toca no banco nem no navegador; o valor de `proxy` nunca vai para o log.
 - **Dormir o PC continua parando o `promos.link`** enquanto ele dorme: a sonda só encurta a espera depois que o
   `tunel_residencial.ps1` reconecta.
+
+## Fotos da Amazon: dois formatos de galeria (BSV-78)
+
+Em 15/12/2026, das 12:02 em diante, todas as ofertas da Amazon saíram `ok` sem foto (o site mostrava o placeholder
+da área). Logada, a Amazon serve uma galeria nova (teste A/B, `AIweblab` nas URLs) sem `data-a-dynamic-image`. Sair
+da conta não serve: o link de afiliado (SiteStripe) precisa da sessão. A `AmazonStore` aceita os dois formatos,
+nesta ordem:
+
+1. **de antes**: `#imageBlock [data-a-dynamic-image]`, a maior resolução do JSON (sem mudança);
+2. **galeria nova**, só se o primeiro não achar nenhum elemento: `#imageBlock img.media-block-image-tag`, em ordem
+   de `data-mb-pv-slot-index`, com a URL do `src` (só `http(s)`; `data:`, vazio e relativo saem).
+   `normalizar_url_imagem` tira o recorte (`.../I/61ZAwjio00L._AC_AIweblab…_PQ60_.jpg` → `.../I/61ZAwjio00L.jpg`).
+   Nunca entram as miniaturas dos `<button>` (foto de 40 px e o vídeo) nem o `data-old-hires` (caminho
+   `/images/W/…`, pode vir AVIF).
+
+Download, deduplicação, marca d'água e publicação são os de sempre (`core/base_store._baixar_urls`). A Amazon pode
+virar o A/B para qualquer lado: os dois formatos ficam. Recortes dos dois em
+`tools/tests/fixtures/web/amazon_galeria_*.html`.
+
+### Aviso de captura sem foto
+
+Vale para as lojas que baixam fotos (Amazon, Mercado Livre, Shopee pelo navegador ou pela API;
+`avisar_sem_foto = True` na store). A `schemaorg` fica de fora porque é genérica.
+
+- Captura `ok` que termina com **0 arquivos** em `destino/img/<captura>/` → a linha de log ganha `| fotos=0`
+  (ex.: `... | status=ok | oracle=ok | produto=901 | fotos=0 |  12.3s`). Com foto, a linha fica como antes.
+- **5 capturas `ok` seguidas** da mesma loja sem foto → Telegram (bloco `alerta`):
+  `Robo das lojas: amazon: 5 capturas ok seguidas sem nenhuma foto (ultima: oferta 78942). O site mostra o placeholder; seletor da galeria mudou?`
+- Um aviso por ocorrência; lembrete a cada 6 h enquanto continuar
+  (`Robo das lojas: amazon: continua sem foto ha 6 h (12 captura(s) ok sem foto nesta ocorrencia, ultima: oferta 79010).`);
+  na primeira captura `ok` com foto: `Robo das lojas: amazon: fotos voltaram (N captura(s) sem foto nesta ocorrencia).`
+- Uma captura com foto zera a contagem. Erro (`'9'`) e linha retida não contam nem zeram. Cada loja tem o seu
+  contador.
+- Estado em memória (`core/sem_foto.py`), como a pausa: reiniciar o robô zera; o próximo bloco de 5 avisa de novo.
+
+### Recuperar ofertas sem foto (roteiro de 15/12)
+
+`programas_ajuste/backfill_imagens_faltantes.py --ids <arquivo>` reabre a página de cada id, baixa a galeria para
+`destino/img/<ID>/` e publica a 1ª foto no site (só onde o site ainda não tem imagem, salvo grupos
+`usa_imagem_loja`). Na inst1:
+
+1. Parar o robô (o script usa o mesmo perfil do navegador):
+   `systemctl --user stop besave-captura-lojas`
+2. Gerar a lista (um id por linha) com:
+   ```sql
+   SELECT O.ID_OFERTA FROM BESAVE.OFERTA O
+    WHERE O.DS_LOJA = 'AMAZON' AND O.ID_OFERTA >= 78858
+      AND O.DT_OFERTA >= TO_DATE('2026-12-15','YYYY-MM-DD') ORDER BY 1;
+   ```
+   e gravar em `destino/log/ids_bsv78.txt`.
+3. Rodar, de `tools/capture-store-pages/`, na tela do VNC `:1` (o navegador abre com janela e o script pode pedir
+   para resolver um captcha):
+   ```sh
+   DISPLAY=:1 .venv/bin/python programas_ajuste/backfill_imagens_faltantes.py --ids destino/log/ids_bsv78.txt --dry-run
+   DISPLAY=:1 .venv/bin/python programas_ajuste/backfill_imagens_faltantes.py --ids destino/log/ids_bsv78.txt
+   systemctl --user start besave-captura-lojas
+   ```
+
+Com `--ids` o script **recaptura os dados** de todos os ids da lista (mesmo os que já têm foto no site) e, se o
+preço da página ficou menor que `OFERTA.VL_PRECO_POR`, grava o preço novo e zera `DT_PUBLICACAO_SITE` (ver o
+cabeçalho do script). A foto só é publicada onde falta. Ofertas já recapturadas ficam em
+`conf/backfill_imagens_faltantes_feitas.json` e não repetem (`--refazer` para repetir).

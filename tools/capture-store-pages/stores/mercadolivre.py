@@ -31,6 +31,7 @@ class MercadoLivreStore(BaseStore):
     }
 
     baixar_imagens = True
+    avisar_sem_foto = True
     img_urls_selector = '.ui-pdp-gallery__figure__image'
     img_urls_attr = 'data-zoom'
 
