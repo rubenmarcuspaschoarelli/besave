@@ -104,6 +104,18 @@ def test_galeria_nova_nunca_usa_miniatura_de_botao(amazon):
     assert urls == [f"{IMG}61ZAwjio00L.jpg"]
 
 
+def test_galeria_nova_ignora_img_de_fora_da_galeria(amazon):
+    """Outra <img> em #imageBlock, fora de botao e sem a classe da galeria (lupa, carregando), fica de fora."""
+    abrir, baixar, _ = amazon
+    html = ('<div id="imageBlock">'
+            f'<img class="a-dynamic-image zoom-lupa" src="{IMG}41LupaZoomXL._SS40_.jpg">'
+            f'<img class="media-block-image-tag" data-mb-pv-slot-index="0" src="{IMG}61ZAwjio00L._AC_SF1_.jpg">'
+            f'<div><img alt="carregando" src="{IMG}01CarregandL._AC_.gif"></div>'
+            '</div>')
+    _, urls = baixar(abrir(html))
+    assert urls == [f"{IMG}61ZAwjio00L.jpg"]
+
+
 def test_galeria_de_hoje_nao_muda_e_nem_consulta_o_formato_novo(amazon, monkeypatch):
     abrir, baixar, store = amazon
     consultas = []
@@ -390,3 +402,34 @@ def test_laco_shopee_pela_api_conta_sem_foto(lojas, monkeypatch, tmp_path):
     lojas._processar_lote(Pagina(), rows, None, False, str(tmp_path / "img"),
                           pausa=lojas.bloqueio.PausaLojas(avisar=lambda t: None), sem_foto=sem_foto)
     assert avisos == [aviso5("shopee", 504)]
+
+
+@pytest.mark.parametrize("loja, modulo, classe, avisa", [
+    ("amazon", "stores.amazon", "AmazonStore", True),
+    ("mercadolivre", "stores.mercadolivre", "MercadoLivreStore", True),
+    ("shopee", "stores.shopee", "ShopeeStore", True),
+    ("schemaorg", "stores.schemaorg", "SchemaOrgStore", False),
+])
+def test_laco_lojas_reais_ligadas_ao_aviso(lojas, monkeypatch, tmp_path, loja, modulo, classe, avisa):
+    """Classes reais das lojas: so os hooks de pagina sao neutralizados; o resto (inclusive quem avisa) e o real."""
+    import importlib
+    real = getattr(importlib.import_module(modulo), classe)
+
+    def sem_foto_na_pasta(self, page, folder):
+        os.makedirs(folder, exist_ok=True)
+        return 0
+    teste = type(f"{classe}Teste", (real,), {
+        "ready_selector": None, "post_load_wait": 0, "prepare": lambda self, page: None,
+        "pagina_sem_produto": lambda self, page: False, "status_descarte": lambda self, page: None,
+        "capture": lambda self, page: {}, "get_images": sem_foto_na_pasta})
+    monkeypatch.setattr(lojas, "_Cronometro", Cron)
+    monkeypatch.setattr(lojas.registry, "resolver_loja", lambda url: loja)
+    monkeypatch.setattr(lojas.registry, "get_store", lambda nome: teste())
+    monkeypatch.setattr(lojas.shopee_api, "ler_config", lambda cfg: None)     # Shopee pelo navegador
+    avisos = []
+    sem_foto = lojas.sem_foto_mod.SemFotoLojas(avisar=avisos.append, agora=Relogio())
+    rows = [{"ID_OFERTA": 600 + i, "url": f"https://loja.example/p/{i}", "numero_da_captura": str(600 + i)}
+            for i in range(5)]
+    lojas._processar_lote(Pagina(), rows, None, False, str(tmp_path / "img"),
+                          pausa=lojas.bloqueio.PausaLojas(avisar=lambda t: None), sem_foto=sem_foto)
+    assert avisos == ([aviso5(loja, 604)] if avisa else [])
