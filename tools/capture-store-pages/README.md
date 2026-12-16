@@ -314,22 +314,27 @@ Vale para as lojas que baixam fotos (Amazon, Mercado Livre, Shopee pelo navegado
 `destino/img/<ID>/` e publica a 1ª foto no site (só onde o site ainda não tem imagem, salvo grupos
 `usa_imagem_loja`). Na inst1:
 
-1. Parar o robô (o script usa o mesmo perfil do navegador):
-   `systemctl --user stop besave-captura-lojas`
-2. Gerar a lista (um id por linha) com:
+1. Gerar a lista (um id por linha) com o `SELECT` abaixo. Em `OFERTA`, `DS_LOJA` vem como `Amazon`: sem o
+   `UPPER` a consulta não acha nada. Deixar na lista só os ids sem imagem no site
+   (`https://besave.com.br/img/ofertas/<ID>.webp` diferente de 200): com `--ids` o script recaptura todos.
    ```sql
    SELECT O.ID_OFERTA FROM BESAVE.OFERTA O
-    WHERE O.DS_LOJA = 'AMAZON' AND O.ID_OFERTA >= 78858
+    WHERE UPPER(O.DS_LOJA) = 'AMAZON' AND O.ID_OFERTA >= 78858
       AND O.DT_OFERTA >= TO_DATE('2026-12-15','YYYY-MM-DD') ORDER BY 1;
    ```
    e gravar em `destino/log/ids_bsv78.txt`.
-3. Rodar, de `tools/capture-store-pages/`, na tela do VNC `:1` (o navegador abre com janela e o script pode pedir
-   para resolver um captcha):
+2. `--dry-run`, de `tools/capture-store-pages/`: só lê o banco e conta os alvos (não abre o navegador), então roda
+   com o robô ligado:
+   `.venv/bin/python programas_ajuste/backfill_imagens_faltantes.py --ids destino/log/ids_bsv78.txt --dry-run`
+3. Em lotes, cada um com o robô parado (o script usa o mesmo perfil do navegador), na tela do VNC `:1` (o navegador
+   abre com janela e o script pode pedir para resolver um captcha). Os ids feitos ficam em
+   `conf/backfill_imagens_faltantes_feitas.json`, então cada lote segue de onde o anterior parou:
    ```sh
-   DISPLAY=:1 .venv/bin/python programas_ajuste/backfill_imagens_faltantes.py --ids destino/log/ids_bsv78.txt --dry-run
-   DISPLAY=:1 .venv/bin/python programas_ajuste/backfill_imagens_faltantes.py --ids destino/log/ids_bsv78.txt
+   systemctl --user stop besave-captura-lojas
+   DISPLAY=:1 .venv/bin/python programas_ajuste/backfill_imagens_faltantes.py --ids destino/log/ids_bsv78.txt --lote 26
    systemctl --user start besave-captura-lojas
    ```
+   Em 16/12, 26 ofertas da Amazon levaram cerca de 18 min.
 
 Com `--ids` o script **recaptura os dados** de todos os ids da lista (mesmo os que já têm foto no site) e, se o
 preço da página ficou menor que `OFERTA.VL_PRECO_POR`, grava o preço novo e zera `DT_PUBLICACAO_SITE` (ver o
