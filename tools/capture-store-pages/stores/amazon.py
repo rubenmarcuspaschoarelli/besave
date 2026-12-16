@@ -1,6 +1,10 @@
+import os
 import re
 
 from core.base_store import BaseStore
+
+# src aceito na galeria nova: so http(s); data:, vazio e relativo saem.
+_URL_HTTP = re.compile(r'^https?://', re.IGNORECASE)
 
 # Caminho de pagina de PRODUTO (com o ASIN de 10 caracteres) -- ver
 # AmazonStore.pagina_sem_produto.
@@ -88,6 +92,35 @@ class AmazonStore(BaseStore):
     # OUTROS produtos.
     img_urls_selector = '#imageBlock [data-a-dynamic-image]'
     img_urls_json_attr = 'data-a-dynamic-image'
+    avisar_sem_foto = True
+
+    # Galeria nova (teste A/B servido a conta logada, 15/12/2026; BSV-78): sem
+    # data-a-dynamic-image, uma <img class="media-block-image-tag"> por foto,
+    # na ordem de data-mb-pv-slot-index. A URL vem do src (normalizar_url_imagem
+    # tira o recorte); data-old-hires fica de fora (caminho /images/W/, pode
+    # vir AVIF). As miniaturas sao <button> com foto de 40 px e o video: fora.
+    # A Amazon pode virar o A/B para qualquer lado, entao os dois formatos ficam.
+    GALERIA_NOVA = '#imageBlock img.media-block-image-tag'
+    _JS_GALERIA_NOVA = (
+        "els => els.filter(e => !e.closest('button'))"
+        ".map((e, i) => [e.getAttribute('data-mb-pv-slot-index'), i, e.getAttribute('src') || ''])")
+
+    def _download_urls(self, page, folder):
+        if page.locator(self.img_urls_selector).count():
+            return super()._download_urls(page, folder)
+        os.makedirs(folder, exist_ok=True)
+        return self._baixar_urls(self._urls_galeria_nova(page), folder)
+
+    def _urls_galeria_nova(self, page):
+        itens = page.locator(self.GALERIA_NOVA).evaluate_all(self._JS_GALERIA_NOVA)
+
+        def ordem(item):
+            slot, pos, _ = item
+            try:
+                return (0, int(slot), pos)
+            except (TypeError, ValueError):
+                return (1, 0, pos)      # sem slot: depois dos numerados, na ordem da pagina
+        return [src for _, _, src in sorted(itens, key=ordem) if _URL_HTTP.match(src)]
 
     # A Amazon e renderizada no servidor: campo que nao esta no HTML ao fim do
     # post_load_wait nao vai aparecer depois. Os 4s do padrao viravam 28s por

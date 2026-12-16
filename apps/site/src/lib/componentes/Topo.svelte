@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { CONFIG, botoesLigados } from '#lib/config.ts';
+	import { CONFIG, botoesLigados, comLink } from '#lib/config.ts';
 	import { favoritos } from '#lib/favoritos.svelte.ts';
 
 	/** `busca` e `areas` vêm da página (a home liga os filtros; as outras navegam). */
@@ -17,6 +17,7 @@
 			d: 'M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8ZM4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5'
 		}
 	};
+	const whatsapp = comLink({ whatsapp: CONFIG.canalWhatsapp })[0]?.url;
 	const futuros = botoesLigados(CONFIG.flags);
 	const icone =
 		'relative grid size-9 place-items-center rounded-full text-suave hover:bg-superficie hover:text-texto';
@@ -84,6 +85,30 @@
 					aria-hidden="true"><path d="m21 4-18 7 6 2 2 6 3-4 5 4Z" /><path d="m9 13 8-6" /></svg
 				>
 			</a>
+			{#if whatsapp}
+				<a
+					class={icone}
+					href={whatsapp}
+					rel="noopener"
+					aria-label="Canal do WhatsApp"
+					title="Canal do WhatsApp"
+				>
+					<svg
+						width="20"
+						height="20"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+						><path d="M3 21l1.65-4.9A8.5 8.5 0 1 1 8 19.4Z" /><path
+							d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1.2-1.6-2-1-1 .8c-.9-.4-1.7-1.2-2.1-2.1l.8-1-1-2Z"
+						/></svg
+					>
+				</a>
+			{/if}
 		</div>
 	</div>
 	{@render areas()}

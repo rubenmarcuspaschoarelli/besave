@@ -8,6 +8,7 @@ loja continua aberta pelo navegador da inst1, direto.
 O valor de `proxy` e o stderr do curl nunca vao para log. So stdlib + `curl` do sistema.
 """
 
+import math
 import os
 import socket
 import subprocess
@@ -24,6 +25,7 @@ FECHADA = 'fechada'
 TIMEOUT_PORTA = 2
 TIMEOUT_PADRAO = 20
 MAX_SALTOS_PADRAO = 5
+DESCARTAR_HORAS_PADRAO = 24  # retida pela pausa do tunel ha mais disso e descartada (BSV-77)
 
 # Pagina de bloqueio do Cloudflare ("Sorry, you have been blocked").
 TITULO_CLOUDFLARE = 'attention required! | cloudflare'
@@ -82,6 +84,20 @@ def ler_config(cfg):
     return Config(proxy=str(bloco.get('proxy') or '').strip(), dominios=dominios,
                   timeout=_inteiro(bloco.get('timeout_segundos'), TIMEOUT_PADRAO),
                   max_saltos=_inteiro(bloco.get('max_saltos'), MAX_SALTOS_PADRAO))
+
+
+def ler_descartar_horas(cfg):
+    """(horas, aviso) de `redirecionamento.descartar_retidas_horas` (BSV-77): retida pela pausa do tunel
+    ha mais disso e descartada. Ausente = 24; 0 desliga; invalido (nao numero, negativo) = 24 + texto do WARN."""
+    bloco = (cfg or {}).get('redirecionamento')
+    if not isinstance(bloco, dict) or 'descartar_retidas_horas' not in bloco:
+        return DESCARTAR_HORAS_PADRAO, None
+    valor = bloco.get('descartar_retidas_horas')
+    if (isinstance(valor, (int, float)) and not isinstance(valor, bool)
+            and math.isfinite(valor) and valor >= 0):
+        return float(valor), None
+    return DESCARTAR_HORAS_PADRAO, (f'[WARN] redirecionamento.descartar_retidas_horas invalido ({valor!r}); '
+                                    f'usando {DESCARTAR_HORAS_PADRAO} h.')
 
 
 def descrever(config):

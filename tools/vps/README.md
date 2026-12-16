@@ -166,6 +166,19 @@ SSH; a página da loja, as imagens, os logins de afiliado e a fila continuam na 
   (`oracle=retida(0)`, `ST_CAPTURA=0`, ponteiro travado). Três seguidas pausam o domínio (as outras lojas
   seguem) e chega no Telegram `promos.link em pausa: túnel residencial fora? N linha(s) retida(s)`, lembrete a
   cada 6 h e "voltou" quando o túnel volta; as retidas são processadas sozinhas.
+- **Retida há mais de 24 h é descartada (BSV-77):** oferta de grupo com mais de um dia já passou, e capturá-la
+  atrasaria as novas por horas (14/12: 691 de 957 retidas tinham mais de 24 h). Com a pausa do túnel aberta
+  (inclusive vencida sem sonda que deu certo), cada varredura descarta a linha do domínio pausado com
+  `DT_CAPTACAO` de mais de `redirecionamento.descartar_retidas_horas` horas (padrão `24`): `ST_CAPTURA='9'`,
+  `DS_CAPTURA='descartada_tunel_24h'`. Nunca a `MANUAL`, nunca a de loja não implementada, nunca em pausa de
+  outro motivo nem sem pausa. Log: `[descarte] promos.link: N linha(s) retida(s) ha mais de 24 h
+  descartada(s) …; M seguem retidas.`; o lembrete e o "voltou" terminam com `N descartada(s) por ter(em) mais
+  de 24 h.` **Desligar:** `"descartar_retidas_horas": 0` (relido a cada varredura). **Devolver à fila:**
+
+  ```sql
+  UPDATE OFERTA_FILA_CAPTURA SET ST_CAPTURA='0', DS_CAPTURA=NULL
+   WHERE ST_CAPTURA='9' AND DS_CAPTURA LIKE 'descartada_tunel_%' AND <filtro>;
+  ```
 - **Incluir um domínio:** acrescente em `redirecionamento.dominios` (sem `www`, sem caminho: `promos.link` vale
   para `amzn.promos.link`, não para `xpromos.link`). O monitor relê o bloco a cada varredura; não precisa
   reiniciar. Domínio **fora** da lista que cair na página de bloqueio do Cloudflare também não vira `'9'`: a

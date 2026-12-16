@@ -31,6 +31,7 @@ class ShopeeStore(BaseStore):
     # capa do video. O src da miniatura ja e a foto ORIGINAL (sem @resize).
     # Fonte: destino/shopee_dump_643.html.
     baixar_imagens = True
+    avisar_sem_foto = True
     img_urls_selector = ('#sll2-normal-pdp-main div:has(> .thumbnail-selected-mask)'
                          ':not(:has(img[alt*="video" i])) picture img')
 

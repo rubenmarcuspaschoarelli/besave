@@ -47,7 +47,7 @@ from core import (registry, csv_io, estado, pontes, afiliados, produtos, ofertas
                   cupons, link_afiliado, imagens_produto, imagens_oferta, duplicidade,
                   validade, janela as janela_mod, bloqueio, redirecionamento, batimento,
                   navegador, alerta)
-from core import images, processos, shopee_api
+from core import images, processos, shopee_api, sem_foto as sem_foto_mod
 from core.url import invisiveis, limpar_url
 from core.browser import launch_persistent, PERFIL_DIR
 from core.oracle_db import OracleDB, COLUNAS_FILA
@@ -548,6 +548,10 @@ def _pausa_padrao():
     return bloqueio.PausaLojas(estado._ler_config(), nome=registry.nome_loja)
 
 
+def _sem_foto_padrao():
+    return sem_foto_mod.SemFotoLojas(estado._ler_config())
+
+
 def _redir_padrao():
     return redirecionamento.ler_config(estado._ler_config())
 
@@ -651,7 +655,7 @@ def _processadas_60min(marcas, agora):
 
 
 def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, pausa=None, redir=None,
-                    cache_lojas=None, _ritmo=None, nao_impl=None):
+                    cache_lojas=None, _ritmo=None, nao_impl=None, sem_foto=None):
     """Captura cada linha do lote e devolve (out_rows, gravadas, com_erro).
 
     `adiados` (set, usado pelo monitor): recebe os IDs que continuam pendentes
@@ -663,11 +667,15 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
     `_ritmo` (dict): acumulador de metricas por hora; atualizado in-place (BSV-73).
     `nao_impl` (set, usado pelo monitor): IDs que terminam em loja_nao_implementada; entram e saem
     aqui conforme o resultado da tentativa (BSV-74). O monitor persiste.
+    `sem_foto` (core/sem_foto.SemFotoLojas): capturas ok sem foto seguidas por loja (BSV-78); o monitor
+    passa a mesma entre os lotes.
     """
     if pausa is None:
         pausa = _pausa_padrao()
     if redir is None:
         redir = _redir_padrao()
+    if sem_foto is None:
+        sem_foto = _sem_foto_padrao()
     # Lido a cada lote: desligar (habilitado: false) volta ao navegador sem reiniciar (BSV-59).
     shopee_cfg = shopee_api.ler_config(estado._ler_config())
     out_rows = []
@@ -717,6 +725,7 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
         quebrado = None          # sinal de navegador quebrado nesta linha (BSV-65)
         timeout_retida = False   # timeout de navegacao: linha retida, conta na sequencia
         por_navegador = False    # linha de loja capturada pelo navegador (batimento e "voltou")
+        conferir_fotos = False   # loja que baixa fotos: captura ok sem foto conta (BSV-78)
         if url and loja is None:
             url, status_pre = _redirecionar(url, redir, pausa, row, rows[pos + 1:], captura)
             cron.marcar('redir')
@@ -798,6 +807,7 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
                     detalhe_api = shopee_api.redigir(f'{type(e).__name__}: {e}', shopee_cfg)[:200]
                     print(f'[captura {captura}] shopee api: excecao inesperada ({detalhe_api})')
                 out.update(campos)
+                conferir_fotos = bool(getattr(store, 'avisar_sem_foto', False))
                 cron.marcar('capt')
             else:
                 por_navegador = True
@@ -856,6 +866,7 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
                             folder = os.path.join(img_root, captura or 'sem_numero')
                             store.get_images(page, folder)
                             out['pasta_imagens'] = folder
+                            conferir_fotos = bool(getattr(store, 'avisar_sem_foto', False))
                             cron.marcar('img')
                         # URL com o NOSSO codigo de afiliado (LOJA_AFILIADA),
                         # a partir da url_final real do produto. None (loja
@@ -913,6 +924,13 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
             pausa.registrar_bloqueio(loja, motivo, row.get('ID_OFERTA'), restantes, detalhe=detalhe_api)
         elif loja and out['status_captura'] == 'ok':
             pausa.registrar_sucesso(loja)
+
+        # Captura ok sem nenhuma foto: galeria trocada? (BSV-78). Erro e retida nem contam nem zeram.
+        fotos = None
+        if conferir_fotos and not retida_navegador and out['status_captura'] == 'ok':
+            fotos = sem_foto_mod.contar_fotos(out.get('pasta_imagens'))
+            sem_foto.registrar(loja, row.get('ID_OFERTA') or captura, fotos)
+        marca_fotos = ' | fotos=0' if fotos == 0 else ''
 
         # Loja "ativa" = entra em producao agora (conf/config.json ->
         # "lojas_ativas"). As demais sao capturadas e mapeadas do mesmo jeito,
@@ -1121,7 +1139,7 @@ def _processar_lote(page, rows, db, atualiza_banco, img_root, adiados=None, paus
         batimento.bater_linha(out['status_captura'])  # BSV-57: linha concluida = progresso
         print(f'[{cron.inicio:%d/%m %H:%M:%S}] linha {captura:>4} | '
               f'loja={out["loja"] or "-":<13} | '
-              f'status={out["status_captura"]}{status_db}{marca_afiliado}'
+              f'status={out["status_captura"]}{status_db}{marca_afiliado}{marca_fotos}'
               f' | {cron.resumo()}')
         if NAV.pendente:
             # Navegador quebrado ou timeouts seguidos: as linhas seguintes nao sao tentadas nesta aba.
@@ -1273,6 +1291,51 @@ def _sem_lojas_em_pausa(rows, pausa, redir=None, cache_lojas=None):
     return ficam, retidas
 
 
+def _descartar_retidas(rows, db, pausa, redir, nao_impl, horas, agora, cache_lojas=None):
+    """Descarta ('9', `descartada_tunel_<N>h`) a pendente retida pela pausa do tunel ha mais de `horas` (BSV-77).
+
+    Chave da URL de origem (nao o cache id -> loja); so ocorrencia aberta de REDIRECIONAMENTO; nunca MANUAL
+    nem id de loja nao implementada. Falha ao gravar: WARN e a linha segue retida. Devolve as que ficam.
+    """
+    chaves = set(pausa.chaves_redirecionamento())
+    if not horas or not chaves:
+        return rows
+    n = int(horas)
+    motivo = f'descartada_tunel_{n}h'
+    corte = timedelta(hours=horas)
+    ficam = []
+    contas = {}  # chave -> [descartadas, seguem retidas]
+    for r in rows:
+        chave = _chave_pausa((r.get('url') or '').strip(), redir)
+        if chave not in chaves:
+            ficam.append(r)
+            continue
+        conta = contas.setdefault(chave, [0, 0])
+        id_oferta = r.get('ID_OFERTA')
+        dt = r.get('DT_CAPTACAO')
+        manual = str(r.get('DS_TIPO_ORIGEM') or '').strip().upper() == 'MANUAL'
+        if (id_oferta is not None and dt is not None and agora - dt > corte
+                and not manual and id_oferta not in nao_impl):
+            try:
+                ok, erro = db.marcar_erro(id_oferta, motivo, None)
+            except Exception as e:  # noqa: BLE001 - a linha segue retida; o ciclo nao para
+                ok, erro = False, type(e).__name__
+            if ok:
+                pausa.descartar(chave, id_oferta, n)
+                if cache_lojas is not None:
+                    cache_lojas.pop(id_oferta, None)
+                conta[0] += 1
+                continue
+            print(f'[WARN] [descarte] linha {id_oferta}: falha ao gravar ST_CAPTURA=9 ({erro}); segue retida.')
+        conta[1] += 1
+        ficam.append(r)
+    for chave, (descartadas, seguem) in sorted(contas.items()):
+        if descartadas:
+            print(f'[descarte] {chave}: {descartadas} linha(s) retida(s) ha mais de {n} h descartada(s) '
+                  f'(ST_CAPTURA=9, DS_CAPTURA={motivo}); {seguem} seguem retidas.')
+    return ficam
+
+
 def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=None, sessao=None):
     """Varre a fila ate o usuario interromper (Ctrl+C).
 
@@ -1311,9 +1374,11 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
               f'varredura a cada {janela[2] / 60:g} min dentro dela.')
     ult_validade = 0.0
     pausa = _pausa_padrao()
+    sem_foto = _sem_foto_padrao()
     redir = _redir_padrao()
     print(redirecionamento.descrever(redir))
     cache_lojas = {}  # id_oferta -> loja resolvida; evita redirect repetido (BSV-73)
+    aviso_descarte = None  # WARN de descartar_retidas_horas invalido sai uma vez por valor (BSV-77)
     # Persistida: sem ela o aviso de atraso mente a cada reinicio (BSV-74).
     nao_impl = set(estado.ler_loja_nao_implementada())
     nao_impl_gravada = sorted(nao_impl)
@@ -1359,6 +1424,7 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
             if NAV.preventivo_vencido():  # entre lotes; na janela noturna, so na rodada (BSV-65)
                 _relancar_preventivo(sessao)
             pausa.lembrar()
+            sem_foto.lembrar()
             _recuperar_publicacoes(db, adiados)
             if time.monotonic() - ult_validade >= VALIDADE_A_CADA_S:
                 batimento.bater('validade')  # a varredura de validade e trabalho e pode demorar (BSV-57)
@@ -1376,6 +1442,13 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
                 nao_impl &= vistas  # resolvida a mao ou apagada: sai da lista
                 salvar_nao_impl()
             _sondar_tunel(pausa, redir)  # tunel de volta encerra a pausa do redirect na hora (BSV-75)
+            # Retida pela pausa do tunel ha mais de N h ja passou: sai da fila (BSV-77).
+            horas_descarte, aviso = redirecionamento.ler_descartar_horas(estado._ler_config())
+            if aviso and aviso != aviso_descarte:
+                print(aviso)
+            aviso_descarte = aviso
+            rows = _descartar_retidas(rows, db, pausa, redir, nao_impl, horas_descarte, datetime.now(),
+                                      cache_lojas)
             rows, retidas = _sem_lojas_em_pausa(rows, pausa, redir, cache_lojas)
             # Ocorrencia de pausa aberta (inclui pausa vencida sem sucesso) sai da medida e conta
             # como retida; o lote segue com elas, a sonda e a de sempre (BSV-74).
@@ -1442,7 +1515,7 @@ def _monitorar(context, page, db, args, header, img_root, intervalo_min, janela=
 
             out_rows, gravadas, com_erro = _processar_lote(
                 sessao.page, rows, db, True, img_root, adiados, pausa, redir,
-                cache_lojas=cache_lojas, _ritmo=ritmo_atual, nao_impl=nao_impl)
+                cache_lojas=cache_lojas, _ritmo=ritmo_atual, nao_impl=nao_impl, sem_foto=sem_foto)
             salvar_nao_impl()
             if NAV.pendente:  # lote parado por navegador: recupera antes da proxima linha (BSV-65)
                 _recuperar_navegador(sessao)
@@ -1467,8 +1540,10 @@ def _lote_com_recuperacao(sessao, rows, db, atualiza_banco, img_root, redir):
     """Lote sem --monitorar: lote parado por navegador recupera e segue da linha retida (BSV-65)."""
     out_rows, gravadas, com_erro = [], 0, 0
     pausa = _pausa_padrao()
+    sem_foto = _sem_foto_padrao()
     while rows:
-        out, g, e = _processar_lote(sessao.page, rows, db, atualiza_banco, img_root, pausa=pausa, redir=redir)
+        out, g, e = _processar_lote(sessao.page, rows, db, atualiza_banco, img_root, pausa=pausa, redir=redir,
+                                    sem_foto=sem_foto)
         out_rows += out
         gravadas += g
         com_erro += e
