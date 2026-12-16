@@ -68,10 +68,12 @@ layout desse tipo passa em silêncio até alguém olhar o site.
    3. rodar `--dry-run`, depois `--ids` e religar o robô.
    ```sql
    SELECT O.ID_OFERTA FROM BESAVE.OFERTA O
-    WHERE O.DS_LOJA = 'AMAZON' AND O.ID_OFERTA >= 78858
+    WHERE UPPER(O.DS_LOJA) = 'AMAZON' AND O.ID_OFERTA >= 78858
       AND O.DT_OFERTA >= TO_DATE('2026-12-15','YYYY-MM-DD') ORDER BY 1;
    ```
-   O script já pula a oferta que tem imagem no site, então a lista pode sobrar.
+   Correção (16/12): `DS_LOJA` vem como `Amazon`, daí o `UPPER`. Com `--ids` o script **não** pula a oferta que tem
+   imagem no site: recaptura os dados de todas (preço menor na página vira `VL_PRECO_POR` e zera
+   `DT_PUBLICACAO_SITE`) e só a foto respeita a que já existe. A lista leva só os ids sem imagem no site.
 4. **README** (`tools/capture-store-pages/README.md`): os dois formatos da galeria da Amazon, o aviso de captura sem foto
    e o roteiro da Saída 3.
 
