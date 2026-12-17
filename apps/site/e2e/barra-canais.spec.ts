@@ -75,20 +75,22 @@ for (const rota of ['/', '/elas/']) {
 		});
 
 		// BSV79-05
-		test('360 px: sem rolagem horizontal e × sem cobrir o link do WhatsApp', async ({ page }) => {
+		test('360 px: sem rolagem horizontal e × sem cobrir o texto nem o link do WhatsApp', async ({
+			page
+		}) => {
 			await page.setViewportSize({ width: 360, height: 800 });
+			const barra = page.locator('[data-barra-canal]');
 			const fechar = page.getByRole('button', { name: 'Fechar aviso do canal' });
 			await expect(fechar).toBeVisible();
 			const b = await fechar.boundingBox();
-			const w = await page
-				.locator('[data-barra-canal]')
-				.getByRole('link', { name: 'canal do WhatsApp' })
-				.boundingBox();
-			expect(b && w).toBeTruthy();
-			if (!b || !w) return;
-			const cruza =
-				b.x < w.x + w.width && w.x < b.x + b.width && b.y < w.y + w.height && w.y < b.y + b.height;
-			expect(cruza).toBe(false);
+			const w = await barra.getByRole('link', { name: 'canal do WhatsApp' }).boundingBox();
+			const t = await barra.locator('p').boundingBox();
+			if (!b || !w || !t) throw new Error('caixa ausente');
+			type Caixa = { x: number; y: number; width: number; height: number };
+			const cruza = (a: Caixa, c: Caixa) =>
+				a.x < c.x + c.width && c.x < a.x + a.width && a.y < c.y + c.height && c.y < a.y + a.height;
+			expect(cruza(b, w)).toBe(false);
+			expect(cruza(b, t)).toBe(false);
 			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
 				360
 			);
