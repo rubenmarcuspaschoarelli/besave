@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG, botoesLigados, comLink } from './config.ts';
+import { CONFIG, botoesLigados, canaisBarra, comLink } from './config.ts';
 import type { Config } from './config.ts';
 
 const com = (m: Partial<Config>): Config => ({ ...CONFIG, ...m });
@@ -55,5 +55,20 @@ describe('config', () => {
 			'postar',
 			'entrar'
 		]);
+	});
+
+	// BSV79-01/02: barra do canal
+	it('barra: Telegram e depois WhatsApp quando há link', () => {
+		expect(canaisBarra(CONFIG)).toEqual([
+			{ nome: 'canal do Telegram', url: 'https://t.me/besaveofertas' },
+			{ nome: 'canal do WhatsApp', url: 'https://whatsapp.com/channel/0029VbEA9JxCnA81tf7PKY3T' }
+		]);
+	});
+
+	it('barra: sem WhatsApp (null ou vazio) fica só o Telegram', () => {
+		const so = [{ nome: 'canal do Telegram', url: 'https://t.me/besaveofertas' }];
+		expect(canaisBarra(com({ canalWhatsapp: null }))).toEqual(so);
+		expect(canaisBarra(com({ canalWhatsapp: '' }))).toEqual(so);
+		expect(canaisBarra(com({ canalWhatsapp: '  ' }))).toEqual(so);
 	});
 });

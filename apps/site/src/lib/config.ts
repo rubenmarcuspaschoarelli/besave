@@ -31,6 +31,17 @@ export function comLink<K extends string>(
 		.map(([chave, url]) => ({ chave, url }));
 }
 
+/** Links da barra do canal: Telegram sempre; WhatsApp só com link (mesma regra de `comLink`). */
+export function canaisBarra(
+	c: Pick<Config, 'canal' | 'canalWhatsapp'>
+): { nome: string; url: string }[] {
+	const whatsapp = comLink({ whatsapp: c.canalWhatsapp })[0]?.url;
+	return [
+		{ nome: 'canal do Telegram', url: c.canal },
+		...(whatsapp ? [{ nome: 'canal do WhatsApp', url: whatsapp }] : [])
+	];
+}
+
 /** Botões do topo com flag ligada, na ordem de exibição. */
 export function botoesLigados(flags: Record<Flag, boolean>): BotaoTopo[] {
 	return (['postar', 'notificacoes', 'entrar'] as const).filter((f) => flags[f]);

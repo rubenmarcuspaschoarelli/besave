@@ -4,7 +4,9 @@
 </script>
 
 <script lang="ts">
-	import { CONFIG } from '#lib/config.ts';
+	import { CONFIG, canaisBarra } from '#lib/config.ts';
+
+	const canais = canaisBarra(CONFIG);
 
 	function fechar() {
 		document.documentElement.dataset.barraFechada = '';
@@ -21,10 +23,11 @@
 	data-barra-canal
 >
 	<p>
-		Receba as ofertas primeiro no nosso
-		<a class="font-bold underline underline-offset-2" href={CONFIG.canal} rel="noopener"
-			>canal do Telegram</a
-		>
+		Receba as ofertas primeiro
+		{#each canais as c, i (c.url)}{i > 0 ? ' ou ' : ''}no nosso
+			<a class="font-bold underline underline-offset-2" href={c.url} target="_blank" rel="noopener"
+				>{c.nome}</a
+			>{/each}
 	</p>
 	<button
 		type="button"
