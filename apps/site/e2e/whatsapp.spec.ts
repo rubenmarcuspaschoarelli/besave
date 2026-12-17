@@ -1,4 +1,4 @@
-// Link do canal do WhatsApp no topo e no rodapé (BSV-76). Barra azul e 404 ficam só com o Telegram.
+// Link do canal do WhatsApp no topo e no rodapé (BSV-76) e na barra (BSV-79). A 404 fica só com o Telegram.
 import { expect, test } from '@playwright/test';
 import { servir } from './fixtura.ts';
 
@@ -33,7 +33,8 @@ for (const rota of ['/', '/elas/']) {
 		const itens = await rodape.locator('li a').allTextContents();
 		expect(itens.indexOf('Canal do WhatsApp')).toBe(itens.indexOf('Canal do Telegram') + 1);
 
-		await expect(page.locator('[data-barra-canal]').locator(`a[href*="whatsapp"]`)).toHaveCount(0);
+		// BSV-79 mudou a spec: a barra passa a ter o link do WhatsApp (antes exigia 0).
+		await expect(page.locator('[data-barra-canal]').locator(`a[href="${LINK}"]`)).toHaveCount(1);
 	});
 }
 
