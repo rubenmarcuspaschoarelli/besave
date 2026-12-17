@@ -71,6 +71,7 @@
 			<a
 				class={icone}
 				href={CONFIG.canal}
+				target="_blank"
 				rel="noopener"
 				aria-label="Canal do Telegram"
 				title="Canal do Telegram"
@@ -89,6 +90,7 @@
 				<a
 					class={icone}
 					href={whatsapp}
+					target="_blank"
 					rel="noopener"
 					aria-label="Canal do WhatsApp"
 					title="Canal do WhatsApp"

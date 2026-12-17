@@ -29,9 +29,13 @@
 		<div>
 			<h2 class="mb-2 text-[13px] font-black tracking-wide uppercase">Siga-nos</h2>
 			<ul class="grid gap-1">
-				<li><a class={link} href={CONFIG.canal} rel="noopener">Canal do Telegram</a></li>
+				<li>
+					<a class={link} href={CONFIG.canal} target="_blank" rel="noopener">Canal do Telegram</a>
+				</li>
 				{#if whatsapp}
-					<li><a class={link} href={whatsapp} rel="noopener">Canal do WhatsApp</a></li>
+					<li>
+						<a class={link} href={whatsapp} target="_blank" rel="noopener">Canal do WhatsApp</a>
+					</li>
 				{/if}
 				{#each redes as r (r.chave)}
 					<li><a class={link} href={r.url} rel="noopener">{ROTULO[r.chave]}</a></li>
