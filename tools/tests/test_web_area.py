@@ -330,3 +330,31 @@ def test_area_do_pechinchou_sem_exclamacao_com_complemento_pendente():
     # menu lido até o fim; o complemento (meta 20) ainda tinha o que ler quando o teto_rodada 3 parou a rodada
     assert abrir.urls == [PEC, sitemap, 'https://pechinchou.com.br/promo/a']
     assert linhas_area(res)[0] == '[area] ELAS=0/1 (0%) TECH=0/1 MEU_LAR=0/1 sem_area=3 total=3'
+
+
+def _rodada_pechinchou_com_sitemap(meta, paginas):
+    from web_falso import sm_xml
+    sitemap = 'https://pechinchou.com.br/sitemap/last-offers.xml'
+    menu = [_promo(500, 'saude'), _promo(501, 'saude'), promo_pechinchou(509, status='CLOSED')]
+    rotas = {PEC: Resposta(200, pagina_pechinchou(menu)),
+             sitemap: Resposta(200, sm_xml(*paginas, base='https://pechinchou.com.br/promo/'))}
+    c = cfg(('PECHINCHOU',), teto=70)
+    c['sites']['PECHINCHOU'].update({'meta': meta, 'sitemap': sitemap})
+    res, _, abrir, _ = rodar(rotas, c)
+    return res, abrir, sitemap
+
+
+def test_area_do_pechinchou_com_exclamacao_quando_o_complemento_acaba():
+    from webapoio.rodada import linhas_area
+    res, abrir, sitemap = _rodada_pechinchou_com_sitemap(20, ('a', 'b'))
+    # menu no fim; as duas páginas do sitemap dão 404 e o complemento acaba abaixo da meta
+    assert abrir.urls == [PEC, sitemap, 'https://pechinchou.com.br/promo/a', 'https://pechinchou.com.br/promo/b']
+    assert linhas_area(res)[0] == '[area] ELAS=0/21! (0%) TECH=0/4! MEU_LAR=0/4! sem_area=2 total=2'
+
+
+def test_area_do_pechinchou_sem_exclamacao_com_meta_cheia():
+    from webapoio.rodada import linhas_area
+    res, abrir, _ = _rodada_pechinchou_com_sitemap(2, ('a', 'b'))
+    # meta cheia: o complemento nem roda; parar por cota não é fonte esgotada
+    assert abrir.urls == [PEC]
+    assert linhas_area(res)[0] == '[area] ELAS=0/21 (0%) TECH=0/4 MEU_LAR=0/4 sem_area=2 total=2'

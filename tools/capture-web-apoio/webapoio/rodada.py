@@ -310,7 +310,7 @@ class Rodada:
         if pec and area in self._areas_categoria.values():
             if not all(m.fim for m in pec.menus):
                 return False
-            if pec.meta is not None and pec.sitemap_cfg and not pec._sm_fim and pec.gravadas < pec.meta:
+            if pec.meta is not None and pec.sitemap_cfg and not pec._sm_fim:  # meta cheia é cota, não fim
                 return False
         return True
 
