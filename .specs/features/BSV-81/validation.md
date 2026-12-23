@@ -1,0 +1,144 @@
+# BSV-81 — validation.md
+
+**Veredito: FAIL**. Os 8 mutantes mínimos da spec morreram, e os gates (`pytest`, `ruff`, `unittest`) passaram.
+Sobreviveram 5 mutantes de comportamento não equivalentes: 4 na regra do `!` (Saída 5) e 1 na pausa por bloqueio
+durante a fase A. Com eles vivos, os testes não provam o lado "sem `!`" da linha `[area]` numa rodada real nem que a
+fase A respeita a pausa. O teste real fica **PENDENTE DO DONO** e bloqueia o merge.
+
+**Result**: FAIL
+
+- Verificado por: sub-agente Verifier independente (autor ≠ verificador), 23/12/2026.
+- Commit verificado: `56223fd` (branch `rubenmarcus/rub-70-bsv-81`). Diff `11fa44e..HEAD`: 7 commits, `tools/capture-web-apoio/`
+  (`agendar.ps1`, `conf/config.example.json`, `webapoio/{cli,config,extrair,oferta,rodada}.py`, README) +
+  `tools/tests/test_web_{area,config,filtros}.py` + `.specs/features/BSV-81/{spec,tasks}.md`. Nada fora do escopo da spec.
+- Tarefas T1–T7 de `tasks.md`: todas `[x]`.
+
+## Premissas do autor (`.specs/features/BSV-81/spec.md`)
+
+| premissa | julgamento |
+|---|---|
+| Categoria do Pechinchou em `subcategory.category.slug`; o `category.slug` do topo vence quando existe | **Defensável e confirmada.** Na fixture `tools/tests/fixtures/web/pechinchou_lista.html` nenhum dos 5 `results[]` tem `category` no topo. O slug aparece em `subcategory.category.slug` (`eletronicos`, `ar-e-ventilacao`, `moda-beleza-e-perfumaria`, `eletrodomesticos`); no 4º item `subcategory` é o inteiro `126` (sem categoria, tratado em `extrair.py:156-162`). A spec está errada no caminho: precisa de correção na PR. |
+| Desconto não aplicado ao Promobit | Defensável (Regra 3 vence a Saída 2, que fala dos sites ativos). `rodada.py:609`. Coberto indiretamente: o mutante M22 morre em `test_web_rodada.py::test_fixtures_reais_ponta_a_ponta`. |
+| `ROUND_HALF_UP` | Defensável: o `round()` do Python arredonda meio-para-par; o `Math.round` do cliente (CONTRATO §3) arredonda meio para cima. `rodada.py:61`; teste em `test_web_filtros.py:329` (14,5% → 15). |
+| Fase A sequencial por área; gravadas da fase A contam no `por_menu` da fase B; ponteiro do site não muda | Defensável: é a leitura do critério "21 de Elas, depois 4 de Tech". Consequência: com `por_menu` 10, o menu de Elas (21) **não volta** na fase B. Lê-se "continua na fase B de onde parou" como "se for lido, retoma da `pos`", o que só se vê no Tech (`test_web_area.py:128`). Vale citar na PR. |
+| "Fonte esgotada" inclui o Pelando **parado** (teto do site ou bloqueio) | **Discutível.** Com o `teto` do Pelando cheio e o menu de Elas ainda com ofertas, sai `ELAS=15/21!`, embora a fonte não tenha acabado (foi o teto que parou). A spec não define o caso. É defensável ("nada mais a ler nesta rodada"), mas não tem teste (M25). Cabe uma linha no README ou a decisão do dono. |
+| `sem_mapa` conta as gravadas; `areas_*` só no site certo; `cota_area_pct` sem `_outras` dá 0% | Defensáveis. |
+
+## Critérios de aceite (docs/specs/BSV-81.md)
+
+| # | Critério | Código | Teste (assert) | Status |
+|---|---|---|---|---|
+| S1 | `-Mostrar` com os 6 horários, na ordem, texto inteiro | `agendar.ps1:18` | `test_web_config.py:231-241` (`rodar() == [... 'horarios=08:00,10:00,12:00,15:00,17:00,20:00', ... 'limite=PT30M' ...]`, lista inteira) | PASS |
+| S2 | `de=100, por=85` (15%) passa | `rodada.py:57-61,609-612` | `test_web_filtros.py:324,334-335` (`_descartes(res) == {}`, 1 gravada) | PASS |
+| S2 | `de=100, por=86` (14%) → `desconto_baixo` | idem | `test_web_filtros.py:325` (`== {'desconto_baixo': 1}`, 0 gravadas) | PASS |
+| S2 | sem `de` passa; `de <= por` passa | `rodada.py:59`; `extrair.py:127-130` | `test_web_filtros.py:326-328`; Pelando: `:363-366` | PASS |
+| S2 | desconto calculado sobre `de` | `rodada.py:61` | `test_web_filtros.py:338-344` (87/100 com mínimo 14 → `desconto_baixo`) | PASS |
+| S2 | `desconto_min_pct: 0` deixa tudo passar | `rodada.py:611` | `test_web_filtros.py:347-352` | PASS |
+| S2 | inválido → padrão 15 + WARN | `config.py:36,113` | `test_web_config.py:431-436` (`[-1, 91, 15.5, '15', True, None]`; mensagem comparada inteira) | PASS |
+| S2 | `desconto_baixo` em `vistas.json`, sem requisição ao encurtador (contagem comparada) | `rodada.py:44,609-612` | `test_web_filtros.py:369-379` (`abrir.urls == [PEC, 'https://meli.la/def']`, `len(banco.consultas) == 1`, `novas_vistas` comparado); `:382-394` (volta como `vista_local`) | PASS |
+| S3 | `/c/para-elas` → ELAS; `/recentes` → sem área | `config.py:55-63`; `rodada.py:589-592` | `test_web_area.py:38-43` (`dict(res.areas) == {'ELAS': 2}` com 4 gravadas) | PASS |
+| S3 | Pechinchou `moda-beleza-e-perfumaria` → ELAS; slug sem mapa → sem área | `extrair.py:156-172`; `rodada.py:593-594` | `test_web_area.py:46-52`, `:55-61`; fixture real `:64-66` | PASS |
+| S3 | área fora do enum no config → padrão + WARN (chave inteira) | `config.py:19,140-148,203-210` | `test_web_config.py:458-470`; enum = contrato `:420-424` | PASS |
+| S3/R2 | área não vai para a fila | `rodada.py:671-680` (linha sem área) | `test_web_area.py:76-81` (conjunto de colunas comparado) | PASS |
+| S4 | reserva `teto_rodada` 70 → 21/4; 40 → 12/2 (lição 22) | `rodada.py:52-54,200-216` | `test_web_area.py:95-102` (dicionários inteiros) | PASS |
+| S4 | fase A: 21 de `/c/para-elas`, depois 4 de `/c/tech-lover`, ordem comparada inteira; retomada na `pos` | `rodada.py:238,275-301` | `test_web_area.py:122-131` (`_urls(banco) == ...` lista inteira; Tech `avaliadas=10, gravadas=10, descartes={}`) | PASS |
+| S4 | `por_menu` da fase A = máximo com a reserva | `rodada.py:284` | `test_web_area.py:128` (21 seguidas de Elas com `por_menu` 10) | PASS |
+| S4 | fonte esgotada: Elas com só 8 válidas → `ELAS=8/21!` e a rodada segue | `rodada.py:263-264,298-301` | `test_web_area.py:141-146`, `:239-245` (linha inteira `'[area] ELAS=8/21! (40%) TECH=10/4 sem_area=2 total=20'`) | PASS |
+| S4 | `teto` do site e `teto_rodada` valem na fase A | `rodada.py:287` | `test_web_area.py:149-155`, `:158-164` | PASS |
+| S4 | nada recusado por área; sem menus de área = rodízio de hoje | `rodada.py:578-582` (só contagem) | `test_web_area.py:177-190` (mesma lista de URLs), `:193-200` | PASS |
+| S5 | linha `[area]` inteira, com e sem `!` | `rodada.py:735-752`; `cli.py:141-144` | `test_web_area.py:213-245` (formatação, linhas inteiras); CLI `:282-283` | **GAP**: só o formato está provado. Nenhum teste numa rodada real tem área com reserva não cheia e fonte **não** esgotada; o sensor mostra que a regra do `!` não está protegida (M10, M24, M26). |
+| S5 | `sem_mapa` em DEBUG | `rodada.py:581-582,748-750` | `test_web_area.py:232-236`, `:282-283` (`('DEBUG', '[area] sem_mapa: saude(1)')`) | PASS |
+| S6 | `config.example.json` com as 4 chaves; README | `conf/config.example.json:28-29,49-57,84-88`; `README.md:79,87,125-161,228-238,257` | `test_web_config.py:117-130` (exemplo carrega sem WARN e igual aos padrões) | PASS |
+| R1 | nenhuma URL nova | diff sem URL nova no código | — (leitura do diff) | PASS |
+| R3 | Promobit sem mudança | `rodada.py:609` | M22 morto por `test_web_rodada.py::test_fixtures_reais_ponta_a_ponta` | PASS |
+| R4 | sem dependência nova; sem rede/banco | só `decimal` (stdlib) | — | PASS |
+| Real | passos 1–5 (simular, rodada manual, agendador com 6 rodadas, fila do inst1, evidência redigida) | — | — | **PENDENTE DO DONO** (bloqueia o merge) |
+
+## Gates (job `tools` do CI)
+
+| comando | resultado |
+|---|---|
+| `cd tools/capture-chat-groups && python -m unittest discover -s tests` | `Ran 21 tests ... OK` |
+| `cd tools && python -m pytest -q` (suíte inteira, sem carga) | `1501 passed, 58 skipped in 275.95s` |
+| `cd tools && python -m ruff check vps/ tests/ capture-web-apoio/` | `All checks passed!` |
+| `shellcheck ../vps/*.sh` | não executado: o shellcheck não está instalado no Windows nem no WSL. A branch não toca `tools/vps/*.sh`. |
+| testes relevantes (`test_web_{area,filtros,config,rodada,meta,sitemap}.py`) | `261 passed in 3.98s` |
+
+## Sensor de discriminação
+
+Um mutante por vez no código de produção. Para cada um: `pytest -q -x` nos 6 arquivos acima, depois
+`git checkout -- <arquivo>`. `git status --porcelain` estava vazio antes, depois de cada mutante e no fim.
+
+| id | mutante | resultado |
+|---|---|---|
+| M1* | desconto `<=` no lugar de `<` (15% descartado) | MORTO (`test_desconto_minimo_pechinchou[100.00-85.00-None]`) |
+| M2* | desconto sobre `por` (`de/por - 1`) | MORTO (`[100.00-86.00-desconto_baixo]`) |
+| M3* | sem `de` descartado (`pct is None or ...`) | MORTO (`test_area_pelando_vem_do_menu...`) |
+| M4* | reserva com `floor` | MORTO (`test_reserva_com_teto_70`) |
+| M5* | reserva sobre o total gravado (`self.r.gravadas`) | MORTO (`test_reserva_com_teto_70`) |
+| M6* | fase A sem Elas primeiro (`append` no lugar de `insert(0)`) | MORTO (`test_fase_a_elas_primeiro...`) |
+| M7* | menus do Pelando voltam a `pos = 0` depois da fase A | MORTO (`test_fase_a_elas_primeiro...`) |
+| M8* | `por_menu` da fase A sem o `max` com a reserva | MORTO (`test_fase_a_elas_primeiro...`) |
+| M9 | `!` nunca | MORTO (`test_linha_area_inteira_com_e_sem_exclamacao`) |
+| M10 | `!` sempre que a reserva não enche (sem `_fonte_esgotada`) | **SOBREVIVEU** |
+| M11 | `desconto_baixo` fora de `PERMANENTES` | MORTO (`test_desconto_baixo_grava_vistas...`) |
+| M12 | filtro de desconto depois do encurtador e do banco | MORTO (`test_desconto_baixo_grava_vistas...`) |
+| M13 | fase A sem checar `teto_rodada` | MORTO (`test_teto_rodada_vale_na_fase_a`) |
+| M14 | fase A sem checar o `teto` do site (`pel.parado`) | MORTO (`test_teto_do_site_vale_na_fase_a`) |
+| M15 | sitemap do Pelando passa por `areas_menu` | EQUIVALENTE: o rótulo é `'sitemap'` e o validador (`config.py:146`) exige chave começando com `/`, então a busca dá `None` de todo jeito |
+| M16 | `subcategory.category` ignorada | MORTO (`test_area_pechinchou_vem_do_slug_da_categoria`) |
+| M17 | validação de enum frouxa em `areas_*` | MORTO (`test_area_fora_do_enum...[PELANDO-areas_menu-valor0]`) |
+| M18 | percentual com `round` (meio-para-par) | MORTO (`[100.00-85.50-None]`) |
+| M19 | horário `20:00` → `21:00` no `agendar.ps1` | MORTO (`test_agendar_mostra_a_tarefa`) |
+| M20 | `(nn%)` de Elas com `round` (meio-para-par) | MORTO (`test_linha_area_elas_esgotada_e_percentual_meio_para_cima`) |
+| M21 | reserva ignora a cota própria da área (só `_outras`) | MORTO (`test_reserva_com_teto_70`) |
+| M22 | desconto aplicado também ao Promobit | MORTO (`test_web_rodada.py::test_fixtures_reais_ponta_a_ponta`) |
+| M23 | `desconto_min_pct` aceito até 100 | MORTO (`test_desconto_min_pct_invalido...[91]`) |
+| M24 | `_fonte_esgotada` sem a checagem de "menus do Pechinchou no fim" | **SOBREVIVEU** |
+| M25 | `_fonte_esgotada` sem `pel.parado` (Pelando parado não esgota) | **SOBREVIVEU** |
+| M26 | `_fonte_esgotada` ignora o Pechinchou inteiro | **SOBREVIVEU** |
+| M27 | fase A sem `menu.gravadas >= limite` | EQUIVALENTE: a fase A roda antes de qualquer outra leitura, então `menu.gravadas <= areas[area] < res <= limite` enquanto o laço gira |
+| M28 | rodízio entre menus da mesma área sem avançar (`k = k`) | MORTO (`test_rodizio_entre_menus_da_mesma_area_na_fase_a`) |
+| M29 | `sem_mapa` não conta | MORTO (`test_area_pechinchou_vem_do_slug_da_categoria`) |
+| M30 | áreas do Pechinchou com fonte mesmo com o site desligado | MORTO (`test_fonte_esgotada_segue_para_as_outras_areas`) |
+| M31 | áreas dos menus do Pelando fora da ordem das reservas | MORTO (`test_reserva_com_teto_70`) |
+| M32 | `areas_menu` aceita chave sem `/` | MORTO (`test_area_fora_do_enum...[PELANDO-areas_menu-valor1]`) |
+| M33 | fase A ignora a pausa por bloqueio do Pelando (`_em_pausa`) | **SOBREVIVEU** |
+| M34 | `sem_area = total` | MORTO (`test_linha_area_inteira_com_e_sem_exclamacao`) |
+
+(*) = mínimo exigido pela spec: 8 de 8 mortos. Total: 34 mutantes, 27 mortos, 2 equivalentes, 5 sobreviventes.
+
+## Gaps (ranqueados, viram tarefas de correção; o Verifier não corrigiu nada)
+
+1. **A regra do `!` não tem teste negativo numa rodada real** (Saída 5; M10, M24, M26). `rodada.py:263-264,303-316`.
+   Falta pelo menos: (a) uma rodada que para no `teto_rodada` (ou no prazo) com a reserva de Elas não cheia e o menu
+   ainda com ofertas → sem `!` (por exemplo, `assert res.esgotadas == set()` em `test_teto_rodada_vale_na_fase_a`,
+   `test_web_area.py:158-164`); (b) uma área cuja fonte é o Pechinchou, com menu dele ainda não lido até o fim (ou
+   sitemap pendente abaixo da `meta`) → sem `!`. Os testes atuais só cobrem o lado positivo (`:146`, `:200`, `:245`,
+   `:282`) e o formato (`:213-229`).
+2. **Fase A sem teste de pausa por bloqueio** (M33). `rodada.py:279`. Com o Pelando em pausa (`pausas`), a fase A não
+   pode fazer nenhuma requisição ao Pelando. Falta um teste com `pausas={'PELANDO': futuro}` e menus de área que
+   compare `abrir.urls` inteiro. Isso protege a BSV-70 (pausa depois de 403/429).
+3. **Pelando parado conta como "fonte esgotada"** (M25; premissa discutível). `rodada.py:308`. Com o `teto` do Pelando
+   cheio, a linha mostra `ELAS=15/21!` mesmo com ofertas no menu. Duas saídas: (a) o dono confirma a leitura, o README
+   passa a dizer "`!` = nada mais a ler nesta rodada (menu no fim, teto do site ou bloqueio)", e entra um teste
+   (por exemplo, `res.esgotadas` em `test_teto_do_site_vale_na_fase_a`); ou (b) a regra passa a exigir `m.fim`.
+4. (Informativo; não bloqueia) A spec diz `results[].category.slug` para o Pechinchou, mas o dado real está em
+   `subcategory.category.slug`. A PR precisa registrar isso e propor a correção da spec. O código lê os dois
+   (`extrair.py:156-162`), e o teste da fixture real está em `test_web_area.py:64-66`.
+5. (Informativo) Com `por_menu` menor que a reserva de Elas, o menu `/c/para-elas` não volta na fase B. É a leitura
+   do autor de "o rodízio de hoje, sem mudança" e é defensável, mas vale citar no resumo da PR.
+
+## Pendências do dono (bloqueiam o merge)
+
+1. `main.py --simular`: linha `[area]` e contagem de `desconto_baixo` no resumo.
+2. Rodada manual: `[area]`, `[meta]`, duração, requisições; nenhum 403/429.
+3. `agendar.ps1` com os horários padrão e o `-Mostrar` na evidência; um dia com as 6 rodadas no log.
+4. inst1, consulta só leitura: a fila de cada rodada esvaziada antes da seguinte; das gravadas com área da captura
+   `ELAS`, quantas o classificador pôs em `Elas`.
+5. Evidência redigida (regra 11).
+
+## Gate de estado
+
+`python .claude/skills/tlc-spec-driven/scripts/validate_state.py BSV-81` → `ERROR BSV-81: validation.md verdict is FAIL -
+route the ranked gaps to fix tasks, then re-verify (feature is not done)` (exit 1). É o esperado com o veredito FAIL.
