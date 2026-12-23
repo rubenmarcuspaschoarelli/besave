@@ -1,10 +1,85 @@
 # BSV-81 — validation.md
 
-**Veredito (ciclo 3): PASS** para código, testes, README e `config.example.json`. Todos os critérios testáveis têm
-evidência, e todos os mutantes não equivalentes dos 3 ciclos morreram. O teste real fica **PENDENTE DO DONO** e
-bloqueia o merge.
+**Veredito (ciclo 4): PASS** para os três ajustes do dono de 23/12/2026 (teto 40 do Pelando, spec com
+`subcategory.category.slug`, bloco de `areas_categoria` no README), sobre o PASS do ciclo 3. Todos os mutantes não
+equivalentes morreram; 1 sobrevivente aceito (M7, ver abaixo). O teste real fica **PENDENTE DO DONO** e bloqueia o merge.
 
 **Result**: PASS
+
+## Ciclo 4 (ajustes do dono, 23/12/2026)
+
+- Verificado por: sub-agente Verifier independente (autor ≠ verificador), 23/12/2026.
+- Commits verificados: `92b4986`, `b8b4b73`, `6c17170` (diff `c22d6e9..6c17170`).
+
+### Critérios e evidência
+
+| req | critério | evidência | status |
+|---|---|---|---|
+| BSV81-20 | padrão `sites.PELANDO.teto` = 40 no código e no exemplo; `teto_rodada` segue 70; Pechinchou segue 30 | `tools/capture-web-apoio/webapoio/config.py:30` (70), `:40` (40), `:72` (Pechinchou 30); `tools/capture-web-apoio/conf/config.example.json:33` (40), `:73` (30) | PASS |
+| BSV81-20 | com reservas de área no Pelando, a fase B ainda grava dos menus gerais até 40, ordem inteira | `tools/tests/test_web_area.py:365-386`: config padrão real (`PADROES`), fase A = Elas 21 + Família 4 + Meu Lar 4 + Cultura 1; fase B = rodízio `/recentes`, `/mais-baratos`, `/mais-quentes` (4+3+3); `_urls(banco) == fase_a + fase_b` (`:385`) e `gravadas == 40` (`:386`) | PASS |
+| BSV81-20 | README | `tools/capture-web-apoio/README.md:14` (cotas 40/30/70), `:188-191` (teto 40 na fase A, decisão do dono, ressalva das 7 reservas) | PASS |
+| BSV81-21 | README com o bloco completo do dono; `saude` sem área | `tools/capture-web-apoio/README.md:156-176` (19 slugs), `:179` (`saude` sem área); conferido item a item contra a lista do dono: TECH (eletronicos, informatica, telefonia), ELAS (moda-beleza-e-perfumaria), MEU_LAR (ar-e-ventilacao, bebidas, supermercado, eletroportateis, utilidades-domesticas, eletrodomesticos, moveis-e-decoracao, ferramentas-e-casa, cama-mesa-e-banho), ESPORTE_VIDA (esporte-e-lazer), FAMILIA (criancas-e-bebes), CULTURA (papelaria-e-escritorio, livros-e-midias), ELES (automotivo), OUTROS (outros): **19/19 iguais** | PASS |
+| BSV81-21 | padrão do código só com os 3 slugs da spec | `tools/capture-web-apoio/webapoio/config.py:82`; teste `tools/tests/test_web_config.py:484-485` | PASS |
+| BSV81-21 | bloco do README carrega sem WARN | `tools/tests/test_web_config.py:473-485` (extrai o bloco do README, `caplog` vazio, `len(mapa) == 19`, `'saude' not in mapa`) | PASS |
+| spec | `subcategory.category.slug`, com `category.slug` aceito e vencendo | `docs/specs/BSV-81.md:23-24`, `:55-56`, `:59`, `:139`; código `tools/capture-web-apoio/webapoio/extrair.py:156-162` (laço testa `item['category']` antes de `subcategory.category`); testes `tools/tests/test_web_area.py:64` (fixture real) e `:69` (topo vence) | PASS |
+| spec | Saída 3 registra o teto 40 como decisão do dono de 23/12; `teto_rodada` 70 | `docs/specs/BSV-81.md:63-65` | PASS |
+
+**O teste deriva do critério, não espelha a implementação:** usa o `PADROES` real (não um config montado com o
+teto), e a ordem esperada sai da regra escrita (fase A área a área na ordem dos menus; fase B rodízio dos menus
+gerais, Elas com 21 ≥ `por_menu` fora, menus de área esgotados), não de chamadas internas. Mata M1, M2 e o
+mutante de fase B (M4b).
+
+**Asserções antigas de teto 30:** em `test_web_config.py` só as duas do Pelando mudaram para 40 (`:28` em
+`test_padroes_da_spec` e `:320` em `test_padroes_bsv71_menus_e_teto`, com a docstring citando a decisão do dono);
+continuam igualdade exata, e as do Pechinchou ficaram em 30 (`:53`, `:325`). É troca de valor esperado pela
+decisão do dono, não enfraquecimento.
+
+### Sensor (ciclo 4): um mutante por vez, `pytest -q` nos 6 arquivos `test_web_*` (415 testes), revertido com `git checkout --`
+
+| id | mutante | resultado |
+|---|---|---|
+| M1 | `config.py`: teto padrão do Pelando volta a 30 | MORTO (`test_teto_padrao_do_pelando_deixa_vaga_aos_menus_gerais_depois_das_reservas`, além de `test_padroes_da_spec`, `test_padroes_bsv71_menus_e_teto`, `test_config_example_sem_warn_e_sem_segredo`) |
+| M2 | `config.py`: teto padrão do Pelando vira 50 | MORTO (mesmos 4 testes) |
+| M3 | `config.example.json`: Pelando volta a 30 | MORTO (`test_config_example_sem_warn_e_sem_segredo`, que compara o exemplo com `PADROES`) |
+| M4 | `_turno`: o Pelando pula os menus sem área (sempre) | MORTO (55 testes, inclusive o novo) |
+| M4b | `_turno`: o Pelando pula os menus sem área só quando há reservas (fase B ignora os gerais) | MORTO (17 testes, inclusive o novo) |
+| M5 | `_fase_a`: sem `pel.parado` no laço (teto do site não vale na fase A) | MORTO (`test_teto_do_site_vale_na_fase_a`) |
+| M6 | README: `"saude": "OUTROS"` no bloco | MORTO (`test_bloco_areas_categoria_do_readme_...`) |
+| M8 | README: `"automotivo": "CARROS"` (fora do enum) | MORTO (`test_bloco_areas_categoria_do_readme_...`) |
+| M7 | README: `"automotivo": "TECH"` (troca entre valores válidos do enum) | SOBREVIVENTE — aceito: o teste prova carga sem WARN, 19 chaves e `saude` fora, não fixa o conteúdo esperado. A conferência do conteúdo foi feita à mão (19/19 acima). Se o dono quiser travar o bloco, o teste compara o dicionário inteiro. |
+
+`git status --porcelain` vazio depois do sensor.
+
+### Gates (ciclo 4)
+
+| comando | resultado |
+|---|---|
+| `cd tools && python -m pytest -q tests` | `1508 passed, 58 skipped in 264.40s` |
+| `cd tools && python -m ruff check vps/ tests/ capture-web-apoio/` | `All checks passed!` |
+| `cd tools/capture-chat-groups && python -m unittest discover -s tests` | `Ran 21 tests ... OK` |
+| `python .claude/skills/tlc-spec-driven/scripts/validate_spec.py .specs/features/BSV-81/spec.md` | `0 error(s), 0 warning(s)` |
+| `python .claude/skills/tlc-spec-driven/scripts/validate_tasks.py .specs/features/BSV-81/tasks.md` | `0 error(s), 9 warning(s)` (granularidade de `Where` e `Tests: none` em T7/T9; informativos) |
+
+### Lacunas (informativas; o dono decide)
+
+1. **"Reservas cheias" no teste é parcial.** O teste enche Elas (21), Família (4) e Meu Lar (4); Cultura tem só 1 e
+   Tech, Esporte e Eles vêm vazios: a fase A soma 30. Com as 7 reservas cheias (21 + 6 × 4 = 45 > 40), a fase A
+   sozinha fecha os 40 e a fase B não grava nada dos menus gerais. O texto do BSV81-20 (`spec.md`: "WHEN the
+   Pelando area reserves fill in phase A THEN phase B SHALL still record from the general menus up to 40") lido ao
+   pé da letra não vale nesse caso; o README (`README.md:190-191`) já registra a ressalva ("na prática os menus de
+   área raramente enchem"). O teste cobre o caso realista descrito pelo dono, não o pior caso. Sugestão para a PR:
+   reescrever o BSV81-20 como "WHEN phase A records fewer than 40 (e.g. 30) THEN phase B fills up to 40 from the
+   general menus" ou decidir se o pior caso precisa de vaga garantida aos gerais (seria regra nova).
+2. `tasks.md` T9 diz `Tests: none`, mas há teste (`test_web_config.py:473`). Só registro; não muda o veredito.
+3. M7 sobrevive (acima): o conteúdo do bloco do README não é travado por teste.
+
+### Pendências do dono (bloqueiam o merge)
+
+Os 5 passos do "Real (dono)" da spec, listados no ciclo 1, agora com o teto 40 do Pelando.
+
+---
+
+# Ciclo 3 (histórico)
 
 ## Ciclo 3 (commit verificado `ace12f5`; diff `419abc9..ace12f5`)
 
