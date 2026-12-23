@@ -149,6 +149,35 @@ para a fila e não substitui o classificador do robô das lojas (`DS_COMUNIDADE`
 slugs das gravadas do Pechinchou sem área, do mais frequente ao menos); acrescente os que fizerem sentido no
 `conf/config.json`, mantendo os três do padrão (a chave substitui a tabela inteira).
 
+Bloco do dono para o `conf/config.json` (em `sites.PECHINCHOU`), com as categorias das listas de 23/12/2026; o
+padrão do código continua só com os três acima:
+
+```json
+"areas_categoria": {
+  "moda-beleza-e-perfumaria": "ELAS",
+  "eletronicos": "TECH",
+  "informatica": "TECH",
+  "telefonia": "TECH",
+  "ar-e-ventilacao": "MEU_LAR",
+  "bebidas": "MEU_LAR",
+  "supermercado": "MEU_LAR",
+  "eletroportateis": "MEU_LAR",
+  "utilidades-domesticas": "MEU_LAR",
+  "eletrodomesticos": "MEU_LAR",
+  "moveis-e-decoracao": "MEU_LAR",
+  "ferramentas-e-casa": "MEU_LAR",
+  "cama-mesa-e-banho": "MEU_LAR",
+  "esporte-e-lazer": "ESPORTE_VIDA",
+  "criancas-e-bebes": "FAMILIA",
+  "papelaria-e-escritorio": "CULTURA",
+  "livros-e-midias": "CULTURA",
+  "automotivo": "ELES",
+  "outros": "OUTROS"
+}
+```
+
+`saude` fica **sem área** de propósito (decisão do dono): mistura suplemento, remédio e aparelho; não é beleza.
+
 **Reserva (`cota_area_pct`, padrão `{"ELAS": 30, "_outras": 5}`).** Reserva da área =
 `ceil(pct × teto_rodada / 100)`; com `teto_rodada` 70: Elas 21, cada outra área com fonte nesta rodada (menu
 mapeado do Pelando ou slug mapeado do Pechinchou) 4. `_outras` vale para toda área sem chave própria.

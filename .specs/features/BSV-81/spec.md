@@ -84,6 +84,7 @@ Open questions: none (o campo da categoria do Pechinchou, 1ª linha, segue como 
 ### P3: Ajustes do dono (revisão de 23/12/2026)
 
 20. BSV81-20: The default `sites.PELANDO.teto` SHALL be 40 (code and `config.example.json`); WHEN the Pelando area reserves fill in phase A THEN phase B SHALL still record from the general menus up to 40.
+21. BSV81-21: The README SHALL document the full `areas_categoria` block proposed by the owner for `config.json`, with `saude` unmapped; the code default SHALL keep only the three slugs of the spec.
 
 ## Requirement Traceability
 
@@ -109,3 +110,4 @@ Open questions: none (o campo da categoria do Pechinchou, 1ª linha, segue como 
 | BSV81-18 | T6 | done |
 | BSV81-19 | T7 | done |
 | BSV81-20 | T8 | done |
+| BSV81-21 | T9 | done |

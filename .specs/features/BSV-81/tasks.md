@@ -47,7 +47,7 @@ T7
 ### Phase 4: Ajustes do dono (23/12)
 
 ```
-T8
+T8 → T9
 ```
 
 ---
@@ -151,3 +151,14 @@ T8
 - [x] Reservas cheias no Pelando e a fase B ainda grava 10 dos menus gerais até 40 (ordem inteira)
 - [x] Mutante teto padrão 30 mata o teste
 
+### T9: Bloco completo de `areas_categoria` no README
+
+**What**: README documenta o bloco que o dono põe no `config.json` (`saude` sem área); padrão do código inalterado.
+**Where**: `tools/capture-web-apoio/README.md`
+**Depends on**: T8
+**Requirement**: BSV81-21
+**Tests**: none
+**Gate**: build
+**Done when**:
+
+- [x] Bloco JSON com os 19 slugs mapeados e nota sobre `saude`

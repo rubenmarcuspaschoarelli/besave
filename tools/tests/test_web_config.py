@@ -468,3 +468,18 @@ def test_area_fora_do_enum_derruba_a_chave_inteira(tmp_path, caplog, site, chave
     assert cfg['sites'][site][chave] == PADROES['sites'][site][chave]
     assert [r.getMessage() for r in caplog.records] == [
         f'config: sites.{site}.{chave} invalido (area fora do enum?); usando o padrao']
+
+
+def test_bloco_areas_categoria_do_readme_carrega_sem_warn_e_saude_fica_sem_area(tmp_path, caplog):
+    """BSV81-21: o bloco do README entra no config.json do dono sem cair no padrão; `saude` sem área."""
+    import re
+    texto = (WEB / 'README.md').read_text(encoding='utf-8')
+    bloco = json.loads('{' + re.search(r'```json\n("areas_categoria".*?)\n```', texto, re.DOTALL).group(1) + '}')
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'sites': {'PECHINCHOU': bloco}})
+    assert not caplog.records
+    mapa = cfg['sites']['PECHINCHOU']['areas_categoria']
+    assert mapa == bloco['areas_categoria'] and len(mapa) == 19
+    assert 'saude' not in mapa
+    assert PADROES['sites']['PECHINCHOU']['areas_categoria'] == {
+        'moda-beleza-e-perfumaria': 'ELAS', 'eletronicos': 'TECH', 'ar-e-ventilacao': 'MEU_LAR'}
