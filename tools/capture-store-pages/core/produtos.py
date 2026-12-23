@@ -46,7 +46,7 @@ def gravar_classificacao(db, id_produto, comunidades, publico):
     """Grava as linhas N:N de PRODUTO_COMUNIDADE/PRODUTO_PUBLICO (DELETE +
     INSERT, idempotente). Best-effort: nunca propaga excecao -- o ID_PRODUTO
     ja foi obtido com sucesso antes de chamar isto, essa gravacao e so
-    enriquecimento."""
+    enriquecimento. Devolve True se a transacao gravou, False se falhou."""
     def gravar(cur):
         cur.execute('DELETE FROM BESAVE.PRODUTO_COMUNIDADE WHERE ID_PRODUTO = :id', {'id': id_produto})
         for ordem, (nome, score) in enumerate(comunidades, start=1):
@@ -69,8 +69,10 @@ def gravar_classificacao(db, id_produto, comunidades, publico):
     try:
         mapa = _mapa_comunidades(db)
         db.transacao(gravar)
+        return True
     except Exception as e:  # noqa: BLE001
         print(f'[produtos] falha ao gravar PRODUTO_COMUNIDADE/PRODUTO_PUBLICO ({id_produto}): {e}')
+        return False
 
 _CLOB_PARAMS = [
     'P_LS_CATEGORIA', 'P_DS_AVALIACAO_GERAL', 'P_LS_DETALHES_PRODUTO',

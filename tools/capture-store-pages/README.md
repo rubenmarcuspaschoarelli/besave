@@ -340,3 +340,27 @@ Com `--ids` o script **recaptura os dados** de todos os ids da lista (mesmo os q
 preço da página ficou menor que `OFERTA.VL_PRECO_POR`, grava o preço novo e zera `DT_PUBLICACAO_SITE` (ver o
 cabeçalho do script). A foto só é publicada onde falta. Ofertas já recapturadas ficam em
 `conf/backfill_imagens_faltantes_feitas.json` e não repetem (`--refazer` para repetir).
+
+## Público novo exige o `CHECK` do banco (BSV-80)
+
+`core/classificador.PUBLICOS_VALIDOS` e o `CK_PRODUTO_PUBLICO` de `BESAVE.PRODUTO_PUBLICO` andam juntos: **valor
+novo em `PUBLICOS_VALIDOS` exige o `ALTER` da constraint na mesma PR** (e `sql/CREATE_TABLE_PRODUTO_PUBLICO.sql`
+atualizado). Sem ele, `gravar_classificacao` falha com `ORA-02290`, a transação volta inteira (some
+`PRODUTO_COMUNIDADE` também) e o log mostra `[produtos] falha ao gravar PRODUTO_COMUNIDADE/PRODUTO_PUBLICO (<id>)`.
+O teste `tools/tests/test_bsv80_lojas.py` compara o `CHECK` do `CREATE TABLE` com `PUBLICOS_VALIDOS`.
+
+### Recuperar os produtos sem `PRODUTO_PUBLICO` (roteiro de 22/12, `Infantil`)
+
+Nessa ordem; sem o passo 2 o passo 3 falha nos mesmos produtos (resumo com `0 gravado(s)`).
+
+1. Conferir, de `tools/capture-store-pages/` (só lê; roda com o robô ligado):
+   `.venv/bin/python programas_ajuste/classificar_produtos.py --sem-publico --dry-run`
+2. O **dono** roda `sql/ALTER_CK_PRODUTO_PUBLICO_INFANTIL.sql` (`SELECT` antes, troca do `CHECK`, `SELECT`
+   depois com os 7 valores; rollback comentado no fim).
+3. `.venv/bin/python programas_ajuste/classificar_produtos.py --sem-publico` (aceita `--limite N`).
+
+`--sem-publico` pega os produtos sem nenhuma linha em `PRODUTO_PUBLICO`, recalcula as comunidades e grava só as N:N
+com o `PRODUTO.DS_PUBLICO` já gravado; não faz `UPDATE` em `PRODUTO`. Público recalculado diferente do gravado é só
+mostrado (id) e contado. A última linha é o resumo:
+`N produto(s) sem PRODUTO_PUBLICO; G gravado(s); D com publico recalculado diferente do gravado.` Depois do SQL,
+`G` tem de ser igual a `N`.
