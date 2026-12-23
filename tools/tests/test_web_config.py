@@ -224,7 +224,7 @@ def test_agendar_mostra_a_tarefa():
     py = WEB / '.venv' / 'Scripts' / 'python.exe'
     assert rodar() == [
         'tarefa=besave-captura-web',
-        'horarios=08:00,12:00,17:00',
+        'horarios=08:00,10:00,12:00,15:00,17:00,20:00',
         f'executa={py} "{WEB / "main.py"}"',
         f'pasta={WEB}',
         'logon=Interactive',
@@ -240,7 +240,7 @@ def test_agendar_registra_com_os_objetos_montados():
     texto = (WEB / 'agendar.ps1').read_text(encoding='utf-8')
     assert ("Register-ScheduledTask -TaskName $Nome -Action $acao -Trigger $gatilhos -Settings $config "
             "-Principal $principal `") in texto
-    assert "$Horarios = @('08:00', '12:00', '17:00')" in texto
+    assert "$Horarios = @('08:00', '10:00', '12:00', '15:00', '17:00', '20:00')" in texto
     assert "New-ScheduledTaskSettingsSet -StartWhenAvailable:$false `" in texto
     assert "-ExecutionTimeLimit (New-TimeSpan -Minutes $LimiteMinutos) -MultipleInstances IgnoreNew `" in texto
     assert "[int]$LimiteMinutos = 30," in texto
