@@ -70,7 +70,7 @@ T7
 **Gate**: build
 **Done when**:
 
-- [ ] padrões da spec; inválido/fora do enum → padrão da chave + WARN; exemplo carrega sem WARN
+- [x] padrões da spec; inválido/fora do enum → padrão da chave + WARN; exemplo carrega sem WARN
 
 ### T3: Filtro de desconto mínimo
 

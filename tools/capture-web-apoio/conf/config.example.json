@@ -1,5 +1,5 @@
 {
-  "_obs": "Copie para conf/config.json (fora do git). Chave invalida = padrao com WARN no log.",
+  "_obs": "Copie para conf/config.json (fora do git). Chave invalida = padrao com WARN no log. BSV-81: desconto_min_pct 0..90 (0 desliga; sem preco de passa); cota_area_pct = reserva de leitura por area da captura, nao recusa oferta; areas_menu/areas_categoria usam o enum Area (CONTRATO 2.3). Ver README.",
   "db": {
     "modo": "thin",
     "config_dir": "C:\\caminho\\da\\pasta\\do\\wallet",
@@ -25,6 +25,8 @@
   "prazo_rodada_min": 25,
   "http_total_s": 60,
   "log_debug": false,
+  "desconto_min_pct": 15,
+  "cota_area_pct": {"ELAS": 30, "_outras": 5},
   "sites": {
     "PELANDO": {
       "habilitado": true,
@@ -43,7 +45,16 @@
         "https://www.pelando.com.br/c/tech-lover",
         "https://www.pelando.com.br/c/esporte-e-vida",
         "https://www.pelando.com.br/c/para-eles"
-      ]
+      ],
+      "areas_menu": {
+        "/c/para-elas": "ELAS",
+        "/c/para-minha-familia": "FAMILIA",
+        "/c/para-meu-lar": "MEU_LAR",
+        "/c/cultura": "CULTURA",
+        "/c/tech-lover": "TECH",
+        "/c/esporte-e-vida": "ESPORTE_VIDA",
+        "/c/para-eles": "ELES"
+      }
     },
     "PROMOBIT": {
       "habilitado": true,
@@ -69,7 +80,12 @@
         "https://pechinchou.com.br/menor-preco",
         "https://pechinchou.com.br/pechinchas",
         "https://pechinchou.com.br/lojas/amazon"
-      ]
+      ],
+      "areas_categoria": {
+        "moda-beleza-e-perfumaria": "ELAS",
+        "eletronicos": "TECH",
+        "ar-e-ventilacao": "MEU_LAR"
+      }
     }
   }
 }
