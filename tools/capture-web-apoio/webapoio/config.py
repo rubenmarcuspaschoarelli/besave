@@ -37,7 +37,7 @@ PADROES = {
     'cota_area_pct': {'ELAS': 30, OUTRAS: 5},
     'sites': {
         PELANDO: {
-            'habilitado': True, 'teto': 30,
+            'habilitado': True, 'teto': 40,
             'meta': 20, 'complemento_max': 60,
             'sitemap': 'https://www.pelando.com.br/sitemaps/promotions_recent.xml',
             'menus': [

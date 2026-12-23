@@ -81,6 +81,10 @@ Open questions: none (o campo da categoria do Pechinchou, 1ª linha, segue como 
 
 19. BSV81-19: `config.example.json` SHALL carry `desconto_min_pct`, `cota_area_pct`, `areas_menu` (Pelando) and `areas_categoria` (Pechinchou); the README SHALL describe 6 rounds, discount rule, capture area, phases A/B, `[area]` and how to complete `areas_categoria`.
 
+### P3: Ajustes do dono (revisão de 23/12/2026)
+
+20. BSV81-20: The default `sites.PELANDO.teto` SHALL be 40 (code and `config.example.json`); WHEN the Pelando area reserves fill in phase A THEN phase B SHALL still record from the general menus up to 40.
+
 ## Requirement Traceability
 
 | ID | Task | Status |
@@ -104,3 +108,4 @@ Open questions: none (o campo da categoria do Pechinchou, 1ª linha, segue como 
 | BSV81-17 | T6 | done |
 | BSV81-18 | T6 | done |
 | BSV81-19 | T7 | done |
+| BSV81-20 | T8 | done |

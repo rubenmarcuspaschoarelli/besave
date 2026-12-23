@@ -44,6 +44,12 @@ T2 → T3 → T4 → T5 → T6
 T7
 ```
 
+### Phase 4: Ajustes do dono (23/12)
+
+```
+T8
+```
+
 ---
 
 ## Task Breakdown
@@ -131,3 +137,17 @@ T7
 **Done when**:
 
 - [x] README cobre os itens da Saída 6
+
+### T8: Teto 40 do Pelando
+
+**What**: padrão de `sites.PELANDO.teto` de 30 para 40 (código, exemplo, README); teste com a config padrão real.
+**Where**: `tools/capture-web-apoio/webapoio/config.py`, `conf/config.example.json`, `README.md`, `tools/tests/test_web_area.py`, `tools/tests/test_web_config.py`
+**Depends on**: None
+**Requirement**: BSV81-20
+**Tests**: unit
+**Gate**: build
+**Done when**:
+
+- [x] Reservas cheias no Pelando e a fase B ainda grava 10 dos menus gerais até 40 (ordem inteira)
+- [x] Mutante teto padrão 30 mata o teste
+

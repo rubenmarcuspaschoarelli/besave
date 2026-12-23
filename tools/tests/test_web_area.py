@@ -358,3 +358,29 @@ def test_area_do_pechinchou_sem_exclamacao_com_meta_cheia():
     # meta cheia: o complemento nem roda; parar por cota não é fonte esgotada
     assert abrir.urls == [PEC]
     assert linhas_area(res)[0] == '[area] ELAS=0/21 (0%) TECH=0/4 MEU_LAR=0/4 sem_area=2 total=2'
+
+
+# -- Teto 40 do Pelando (decisão do dono de 23/12) ----------------------------------------------------------
+
+def test_teto_padrao_do_pelando_deixa_vaga_aos_menus_gerais_depois_das_reservas():
+    """Config padrão real: Elas 21, Família 4, Meu Lar 4 e Cultura 1 (só tem 1) somam 30 na fase A; com o teto
+    padrão do Pelando (40) a fase B ainda grava 10 dos menus gerais, em rodízio."""
+    import copy
+
+    from webapoio.config import PADROES
+    c = copy.deepcopy(PADROES)
+    for k in ('PROMOBIT', 'PECHINCHOU'):
+        c['sites'][k]['habilitado'] = False
+    p = 'https://www.pelando.com.br'
+    rotas = {f'{p}/recentes': _pelando(1000, 20), f'{p}/mais-baratos': _pelando(2000, 20),
+             f'{p}/mais-quentes': _pelando(3000, 20),
+             ELAS: _pelando(100, 21), FAM: _pelando(200, 4), LAR: _pelando(300, 4),
+             f'{p}/c/cultura': _pelando(400, 1)}
+    for vazio in ('tech-lover', 'esporte-e-vida', 'para-eles'):
+        rotas[f'{p}/c/{vazio}'] = Resposta(200, pagina_pelando([]))
+    res, _, _, banco = rodar(rotas, c)
+    fase_a = _ids(100, 0, 21) + _ids(200, 0, 4) + _ids(300, 0, 4) + _ids(400, 0, 1)
+    rec, bar, que = _ids(1000, 0, 4), _ids(2000, 0, 3), _ids(3000, 0, 3)
+    fase_b = [rec[0], bar[0], que[0], rec[1], bar[1], que[1], rec[2], bar[2], que[2], rec[3]]
+    assert _urls(banco) == fase_a + fase_b
+    assert res.gravadas == 40

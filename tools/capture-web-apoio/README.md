@@ -11,7 +11,7 @@ Serve de complemento e de reserva quando o WhatsApp cai.
 - Pausa aleatória de 3–6 s entre todas as requisições; 403/429 para o site na rodada e grava pausa em `estado/pausas.json` (ver §Pausa automática após bloqueio).
 - Grava só a URL **limpa** da loja (`/dp/{ASIN}`, ML sem query, `/product/{shop}/{item}`): marca de afiliado
   de terceiro (`tag=`, `matt_`, `utm_`...) nunca vai para o banco nem para o log.
-- Cotas: até 10 por menu, 30 por site (Pelando/Pechinchou) e 70 por rodada, em rodízio entre os sites.
+- Cotas: até 10 por menu, 40 no Pelando e 30 no Pechinchou por site, e 70 por rodada, em rodízio entre os sites.
 - Desconto mínimo de 15% quando o site mostra o preço "de"; reserva de leitura por área (Elas 30%, outras 5%).
   Ver §Desconto mínimo e área da captura (BSV-81).
 - Meta por site (Pelando/Pechinchou): se os menus não atingirem a meta (padrão 20), o complemento baixa
@@ -156,7 +156,10 @@ mapeado do Pelando ou slug mapeado do Pechinchou) 4. `_outras` vale para toda á
 - **Fase A:** antes do rodízio, a rodada lê **só os menus de área do Pelando**, área a área — Elas primeiro,
   depois a ordem dos menus no config —, até a reserva encher ou o menu acabar. Nessa fase o `por_menu` vale o
   maior entre `por_menu` e a reserva (Elas cabe num menu só); o `teto` do site e o `teto_rodada` continuam
-  valendo. O Pechinchou não tem fase A: as ofertas dele contam para a área quando chegam na fase B.
+  valendo. O `teto` do Pelando é 40 (BSV-81, decisão do dono de 23/12/2026): com 30, Elas 21 + 4 por área
+  fechavam o site na fase A e os menus gerais (`/recentes`, `/mais-baratos`, `/mais-quentes`) ficavam sem vaga.
+  Se as sete reservas encherem (21 + 6 × 4 = 45), a fase A sozinha ainda fecha os 40; na prática os menus de
+  área raramente enchem. O Pechinchou não tem fase A: as ofertas dele contam para a área quando chegam na fase B.
 - **Fase B:** o rodízio de sempre, com o que sobrou do `teto` e do `teto_rodada`. Cada menu continua da
   posição em que parou na fase A (nenhuma oferta lida duas vezes), e as gravadas da fase A contam no
   `por_menu` (Elas, com 21, não volta). Toda gravada da fase B também conta para a área.

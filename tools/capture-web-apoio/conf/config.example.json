@@ -30,7 +30,7 @@
   "sites": {
     "PELANDO": {
       "habilitado": true,
-      "teto": 30,
+      "teto": 40,
       "meta": 20,
       "complemento_max": 60,
       "sitemap": "https://www.pelando.com.br/sitemaps/promotions_recent.xml",

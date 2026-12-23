@@ -25,7 +25,7 @@ def test_padroes_da_spec(tmp_path):
     assert (cfg['pausa_s'], cfg['por_menu'], cfg['teto_rodada'], cfg['idade_max_horas']) == ((3, 6), 10, 70, 24)
     assert cfg['sites'] == {
         'PELANDO': {
-            'habilitado': True, 'teto': 30, 'meta': 20, 'complemento_max': 60,
+            'habilitado': True, 'teto': 40, 'meta': 20, 'complemento_max': 60,
             'sitemap': 'https://www.pelando.com.br/sitemaps/promotions_recent.xml',
             'menus': [
                 'https://www.pelando.com.br/recentes',
@@ -314,10 +314,10 @@ def test_padroes_bsv71_cotas(tmp_path):
 
 
 def test_padroes_bsv71_menus_e_teto(tmp_path):
-    """CFG-02: Pelando 10 menus e teto=30; Pechinchou 5 menus (lojas/amazon) e teto=30."""
+    """CFG-02: Pelando 10 menus e teto=40 (BSV-81, decisão do dono de 23/12); Pechinchou 5 menus (lojas/amazon) e teto=30."""
     cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
     pel = cfg['sites']['PELANDO']
-    assert pel['teto'] == 30
+    assert pel['teto'] == 40
     assert len(pel['menus']) == 10
     assert 'https://www.pelando.com.br/c/para-elas' in pel['menus']
     assert 'https://www.pelando.com.br/c/para-eles' in pel['menus']
