@@ -79,3 +79,122 @@ def test_area_nao_vai_para_a_linha_gravada():
     assert set(banco.gravadas[0]) == {'origem', 'titulo', 'preco_de', 'preco_por', 'url', 'loja', 'cupom',
                                       'cupom_loja'}
     assert 'ELAS' not in json.dumps(banco.gravadas, default=str)
+
+
+# -- Saída 4: reserva e fases A/B -------------------------------------------------------------------------
+
+def _rodada_padrao(teto):
+    from web_falso import AGORA
+    from webapoio.config import PADROES
+    from webapoio.rodada import Rodada
+    c = cfg(('PELANDO', 'PECHINCHOU'), teto=teto,
+            menus={k: PADROES['sites'][k]['menus'] for k in ('PELANDO', 'PECHINCHOU')})
+    return Rodada(c, None, None, lambda: AGORA, {})
+
+
+def test_reserva_com_teto_70():
+    assert _rodada_padrao(70).r.reservas == {
+        'ELAS': 21, 'FAMILIA': 4, 'MEU_LAR': 4, 'CULTURA': 4, 'TECH': 4, 'ESPORTE_VIDA': 4, 'ELES': 4}
+
+
+def test_reserva_com_teto_40():
+    assert _rodada_padrao(40).r.reservas == {
+        'ELAS': 12, 'FAMILIA': 2, 'MEU_LAR': 2, 'CULTURA': 2, 'TECH': 2, 'ESPORTE_VIDA': 2, 'ELES': 2}
+
+
+def test_reserva_so_de_area_com_fonte_e_cota_propria():
+    c = cfg(('PECHINCHOU',), teto=70)
+    c['cota_area_pct'] = {'ELAS': 30, 'TECH': 10}
+    from web_falso import AGORA
+    from webapoio.rodada import Rodada
+    r = Rodada(c, None, None, lambda: AGORA, {})
+    assert r.r.reservas == {'ELAS': 21, 'TECH': 7, 'MEU_LAR': 0}
+
+
+def _cfg_fase_a(teto=70, por_menu=10, menus=(PEL, TECH, ELAS)):
+    return cfg(('PELANDO',), por_menu=por_menu, teto=teto, menus={'PELANDO': list(menus)})
+
+
+def _ids(base, de, ate):
+    return [f'B0PELA{n:04d}' for n in range(base + de, base + ate)]
+
+
+def test_fase_a_elas_primeiro_depois_tech_e_fase_b_retoma_da_posicao():
+    rotas = {PEL: _pelando(300, 12), TECH: _pelando(200, 12), ELAS: _pelando(100, 30)}
+    res, _, _, banco = rodar(rotas, _cfg_fase_a())
+    # fase A: 21 de Elas (mesmo com Tech antes no config), 4 de Tech
+    # fase B: rodízio de hoje a partir do 1º menu; Elas já tem 21 >= por_menu; Tech retoma da 5ª oferta
+    alternado = [x for par in zip(_ids(300, 0, 6), _ids(200, 4, 10), strict=True) for x in par]
+    assert _urls(banco) == _ids(100, 0, 21) + _ids(200, 0, 4) + alternado + _ids(300, 6, 10)
+    tech = res.resumo[('Pelando', '/c/tech-lover')]
+    assert (tech.avaliadas, tech.gravadas, dict(tech.descartes)) == (10, 10, {})
+    assert dict(res.areas) == {'ELAS': 21, 'TECH': 10}
+
+
+def test_fase_a_com_teto_40():
+    rotas = {PEL: _pelando(300, 2), TECH: _pelando(200, 5), ELAS: _pelando(100, 30)}
+    _res, _, _, banco = rodar(rotas, _cfg_fase_a(teto=40, por_menu=2))
+    assert _urls(banco)[:14] == _ids(100, 0, 12) + _ids(200, 0, 2)
+    assert _urls(banco)[14:] == [_ids(300, 0, 1)[0], _ids(300, 1, 2)[0]]
+
+
+def test_fonte_esgotada_segue_para_as_outras_areas():
+    deals = [deal_pelando(100 + i) for i in range(8)] + [deal_pelando(190 + i, status='expired') for i in range(3)]
+    rotas = {ELAS: Resposta(200, pagina_pelando(deals)), TECH: _pelando(200, 10), PEL: _pelando(300, 1)}
+    res, _, _, banco = rodar(rotas, _cfg_fase_a())
+    assert _urls(banco)[:12] == _ids(100, 0, 8) + _ids(200, 0, 4)
+    assert res.esgotadas == {'ELAS'}
+
+
+def test_teto_do_site_vale_na_fase_a():
+    rotas = {ELAS: _pelando(100, 30), TECH: _pelando(200, 10), PEL: _pelando(300, 10)}
+    c = _cfg_fase_a()
+    c['sites']['PELANDO']['teto'] = 15
+    _res, _, abrir, banco = rodar(rotas, c)
+    assert _urls(banco) == _ids(100, 0, 15)
+    assert abrir.urls == [ELAS]
+
+
+def test_teto_rodada_vale_na_fase_a():
+    rotas = {ELAS: _pelando(100, 30), TECH: _pelando(200, 30), PEL: _pelando(300, 10)}
+    c = _cfg_fase_a(teto=10)
+    c['cota_area_pct'] = {'ELAS': 100, 'TECH': 100}
+    _res, _, abrir, banco = rodar(rotas, c)
+    assert _urls(banco) == _ids(100, 0, 10)
+    assert abrir.urls == [ELAS]
+
+
+def test_rodizio_entre_menus_da_mesma_area_na_fase_a():
+    elas2 = 'https://www.pelando.com.br/c/elas-2'
+    rotas = {ELAS: _pelando(100, 30), elas2: _pelando(200, 30)}
+    c = _cfg_fase_a(menus=(ELAS, elas2))
+    c['sites']['PELANDO']['areas_menu'] = {'/c/para-elas': 'ELAS', '/c/elas-2': 'ELAS'}
+    _res, _, _, banco = rodar(rotas, c)
+    fase_a = [x for par in zip(_ids(100, 0, 11), _ids(200, 0, 11), strict=True) for x in par][:21]
+    assert _urls(banco)[:21] == fase_a
+
+
+def test_sem_menu_de_area_grava_o_mesmo_que_o_rodizio_de_hoje():
+    pel2 = 'https://www.pelando.com.br/mais-quentes'
+    promos = [_promo(500 + i, 'moda-beleza-e-perfumaria') for i in range(8)]
+    rotas = {PEL: _pelando(100, 8), pel2: _pelando(200, 8), PEC: Resposta(200, pagina_pechinchou(promos))}
+    menus = {'PELANDO': [PEL, pel2], 'PECHINCHOU': [PEC]}
+    hoje = cfg(('PELANDO', 'PECHINCHOU'), por_menu=3, teto=30, menus=menus)
+    hoje['sites']['PELANDO']['areas_menu'] = {}
+    hoje['sites']['PECHINCHOU']['areas_categoria'] = {}
+    novo = cfg(('PELANDO', 'PECHINCHOU'), por_menu=3, teto=30, menus=menus)
+    *_, banco_hoje = rodar(rotas, hoje)
+    res, _, _, banco_novo = rodar(rotas, novo)
+    assert [g['url'] for g in banco_novo.gravadas] == [g['url'] for g in banco_hoje.gravadas]
+    assert len(banco_novo.gravadas) == 9
+    assert dict(res.areas) == {'ELAS': 3}
+
+
+def test_nada_recusado_por_area_cheia():
+    promos = [_promo(500 + i, 'moda-beleza-e-perfumaria') for i in range(5)]
+    rotas = {ELAS: _pelando(100, 30), PEC: Resposta(200, pagina_pechinchou(promos))}
+    c = cfg(('PELANDO', 'PECHINCHOU'), por_menu=10, teto=70, menus={'PELANDO': [ELAS], 'PECHINCHOU': [PEC]})
+    res, _, _, banco = rodar(rotas, c)
+    assert [g['origem'] for g in banco.gravadas] == ['PELANDO'] * 21 + ['PECHINCHOU'] * 5
+    # Tech e Meu Lar têm fonte só no Pechinchou (slug), que acabou sem nenhuma delas
+    assert res.areas['ELAS'] == 26 and res.esgotadas == {'TECH', 'MEU_LAR'}

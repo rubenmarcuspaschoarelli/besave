@@ -96,11 +96,11 @@ Open questions: none (o campo da categoria do Pechinchou, 1ª linha, segue como 
 | BSV81-09 | T4 | done |
 | BSV81-10 | T2 | done |
 | BSV81-11 | T4 | done |
-| BSV81-12 | T5 | pending |
-| BSV81-13 | T5 | pending |
-| BSV81-14 | T5 | pending |
-| BSV81-15 | T5 | pending |
-| BSV81-16 | T5 | pending |
+| BSV81-12 | T5 | done |
+| BSV81-13 | T5 | done |
+| BSV81-14 | T5 | done |
+| BSV81-15 | T5 | done |
+| BSV81-16 | T5 | done |
 | BSV81-17 | T6 | pending |
 | BSV81-18 | T6 | pending |
 | BSV81-19 | T7 | pending |

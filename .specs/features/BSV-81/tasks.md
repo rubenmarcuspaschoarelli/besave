@@ -106,7 +106,7 @@ T7
 **Gate**: quick
 **Done when**:
 
-- [ ] reservas com teto 70 e 40; ordem 21 Elas + 4 Tech; retomada na `pos`; tetos valem; sem menus de área = hoje
+- [x] reservas com teto 70 e 40; ordem 21 Elas + 4 Tech; retomada na `pos`; tetos valem; sem menus de área = hoje
 
 ### T6: Linha `[area]` e `sem_mapa`
 
