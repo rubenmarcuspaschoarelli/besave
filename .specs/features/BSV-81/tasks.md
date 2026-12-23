@@ -4,7 +4,7 @@
 
 Implement these tasks with the `tlc-spec-driven` skill: **activate it by name and follow its Execute flow and Critical Rules.**
 
-**Status**: In Progress
+**Status**: Done
 
 ---
 
@@ -130,4 +130,4 @@ T7
 **Gate**: build
 **Done when**:
 
-- [ ] README cobre os itens da Saída 6
+- [x] README cobre os itens da Saída 6

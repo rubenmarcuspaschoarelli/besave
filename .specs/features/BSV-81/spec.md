@@ -103,4 +103,4 @@ Open questions: none (o campo da categoria do Pechinchou, 1ª linha, segue como 
 | BSV81-16 | T5 | done |
 | BSV81-17 | T6 | done |
 | BSV81-18 | T6 | done |
-| BSV81-19 | T7 | pending |
+| BSV81-19 | T7 | done |
