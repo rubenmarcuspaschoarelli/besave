@@ -1,11 +1,78 @@
 # BSV-81 — validation.md
 
-**Veredito: FAIL**. Os 8 mutantes mínimos da spec morreram, e os gates (`pytest`, `ruff`, `unittest`) passaram.
+**Veredito (ciclo 2): FAIL**. Os 5 sobreviventes do ciclo 1 morreram, e também todos os mutantes da regra nova do `!`,
+com uma exceção: o lado positivo do complemento do Pechinchou ("sitemap acabou abaixo da `meta`" → `!`) não tem teste,
+e o mutante N8 sobreviveu. Os gates passaram. O teste real fica **PENDENTE DO DONO** e bloqueia o merge.
+
+**Result**: FAIL
+
+## Ciclo 2 (commit verificado `b5be012`; diff `a8d9940..b5be012`)
+
+- Verificado por: sub-agente Verifier independente (autor ≠ verificador), 23/12/2026.
+- Mudança: `_fonte_esgotada` (`tools/capture-web-apoio/webapoio/rodada.py:303-316`) passa a exigir `m.fim` nos menus
+  do Pelando da área (site parado não conta) e não olha mais `pec.parado`. Testes novos ou reforçados em
+  `tools/tests/test_web_area.py:157,168` (`res.esgotadas == set()`), `:292-306` (pausa, `abrir.urls == [PEC]`),
+  `:309-316` e `:319-332` (linhas `[area]` inteiras sem `!`). README em `README.md:234-238` e premissa em `spec.md:37`.
+- **README e premissa contra a spec:** batem com a decisão do dono para o gap 3 ("mudar"). A Saída 5 diz "reserva não
+  cheia e fonte esgotada"; a leitura nova ("leu tudo o que tinha; teto, bloqueio, pausa e prazo não contam") é mais
+  fiel ao texto que a do ciclo 1. O README explica os dois lados (com `!` e sem `!` abaixo da reserva).
+
+### Sensor (ciclo 2): um mutante por vez, `pytest -q -x` nos 6 arquivos `test_web_*`, revertido com `git checkout --`; porcelain vazio antes, entre um mutante e outro e no fim
+
+| id | mutante | resultado |
+|---|---|---|
+| M10 | `!` sempre que a reserva não enche (sem `_fonte_esgotada`) | MORTO (`test_teto_do_site_vale_na_fase_a`) |
+| M24 | sem a checagem "menus do Pechinchou no fim" | MORTO (`test_area_so_do_pechinchou_sem_exclamacao_se_o_menu_nao_acabou`) |
+| N3 (M25 adaptado) | volta a aceitar `pel.parado` como esgotada (`not (m.fim or pel.parado)`) | MORTO (`test_teto_do_site_vale_na_fase_a`) |
+| N4 (M26 adaptado) | ignora o Pechinchou inteiro (`if False:`) | MORTO (`test_area_so_do_pechinchou_sem_exclamacao...`) |
+| M33 | fase A ignora a pausa do Pelando | MORTO (`test_fase_a_respeita_a_pausa_do_pelando`) |
+| N6 | sem a checagem do complemento pendente do Pechinchou | MORTO (`test_area_do_pechinchou_sem_exclamacao_com_complemento_pendente`) |
+| N7 | volta a aceitar `pec.parado` como esgotada | MORTO (`test_area_so_do_pechinchou_sem_exclamacao...`) |
+| **N8** | complemento pendente sem `not pec._sm_fim` (sitemap acabado abaixo da `meta` nunca dá `!`) | **SOBREVIVEU** |
+| N9 | complemento pendente sem `pec.gravadas < pec.meta` (`meta` cheia e sitemap com o que ler → sem `!`) | SOBREVIVEU: fora da regra; ver gap 2 (informativo) |
+| N10 | laço dos menus do Pelando sem corpo | inválido (erro de sintaxe); trocado por N11 |
+| N11 | menus do Pelando nunca bloqueiam o `!` (`... and not m.fim and False`) | MORTO (`test_teto_do_site_vale_na_fase_a`) |
+
+Regressão: M1–M9, M11–M14, M16–M23, M28–M32 e M34 do ciclo 1, reaplicados em `b5be012`: **todos MORTOS** (os 8
+mínimos da spec incluídos). M15 e M27 continuam equivalentes.
+
+### Gates (ciclo 2)
+
+| comando | resultado |
+|---|---|
+| `cd tools/capture-chat-groups && python -m unittest discover -s tests` | `Ran 21 tests ... OK` |
+| `cd tools && python -m ruff check vps/ tests/ capture-web-apoio/` | `All checks passed!` |
+| `cd tools && python -m pytest -q` (suíte inteira, por último) | `1504 passed, 58 skipped in 267.69s` |
+| testes relevantes (`test_web_*`, 6 arquivos) | `264 passed` |
+| `shellcheck` | não instalado (Windows nem WSL); a branch não toca `tools/vps/*.sh` |
+
+### Gaps (ciclo 2)
+
+1. **O lado positivo do complemento não tem teste** (N8; `rodada.py:313`). Falta uma rodada só com o Pechinchou em que
+   o menu acabe e o sitemap também acabe (ou falhe, `_sm_fim`) com `gravadas < meta` e uma área de slug abaixo da
+   reserva, com a linha `[area]` comparada inteira e o `!` nessa área. Hoje só o caso "complemento pendente → sem `!`"
+   está coberto (`test_web_area.py:319-332`).
+2. (Informativo; decisão do dono, não bloqueia) Com a `meta` do Pechinchou cheia e o sitemap ainda com ofertas, a
+   área de slug sai com `!` (`pec.gravadas < pec.meta` faz o complemento contar como acabado). Pela regra nova
+   ("parar por teto não conta"), a `meta` cheia é parar por cota, não fonte esgotada; N9 tiraria esse `!`. Se o dono
+   concordar, a regra vira `not pec._sm_fim` e entra um teste; senão, uma linha no README ("`meta` cheia conta como
+   complemento acabado").
+3. (Informativo, do ciclo 1) A spec diz `results[].category.slug`; o real é `subcategory.category.slug`. Registrar
+   na PR.
+
+### Gate de estado (ciclo 2)
+
+`validate_state.py BSV-81` → `ERROR BSV-81: validation.md verdict is FAIL - route the ranked gaps to fix tasks, then
+re-verify (feature is not done)` (exit 1), o esperado com FAIL.
+
+---
+
+# Ciclo 1 (histórico)
+
+**Veredito (ciclo 1): FAIL**. Os 8 mutantes mínimos da spec morreram, e os gates (`pytest`, `ruff`, `unittest`) passaram.
 Sobreviveram 5 mutantes de comportamento não equivalentes: 4 na regra do `!` (Saída 5) e 1 na pausa por bloqueio
 durante a fase A. Com eles vivos, os testes não provam o lado "sem `!`" da linha `[area]` numa rodada real nem que a
 fase A respeita a pausa. O teste real fica **PENDENTE DO DONO** e bloqueia o merge.
-
-**Result**: FAIL
 
 - Verificado por: sub-agente Verifier independente (autor ≠ verificador), 23/12/2026.
 - Commit verificado: `56223fd` (branch `rubenmarcus/rub-70-bsv-81`). Diff `11fa44e..HEAD`: 7 commits, `tools/capture-web-apoio/`
@@ -138,7 +205,7 @@ Um mutante por vez no código de produção. Para cada um: `pytest -q -x` nos 6 
    `ELAS`, quantas o classificador pôs em `Elas`.
 5. Evidência redigida (regra 11).
 
-## Gate de estado
+## Gate de estado (ciclo 1)
 
 `python .claude/skills/tlc-spec-driven/scripts/validate_state.py BSV-81` → `ERROR BSV-81: validation.md verdict is FAIL -
 route the ranked gaps to fix tasks, then re-verify (feature is not done)` (exit 1). É o esperado com o veredito FAIL.
