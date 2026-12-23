@@ -82,7 +82,7 @@ T7
 **Gate**: quick
 **Done when**:
 
-- [ ] 15% passa, 14% descarta, sem `de` passa, `de <= por` passa, 0 desliga, `vistas`, sem requisição ao encurtador
+- [x] 15% passa, 14% descarta, sem `de` passa, `de <= por` passa, 0 desliga, `vistas`, sem requisição ao encurtador
 
 ### T4: Área da captura
 

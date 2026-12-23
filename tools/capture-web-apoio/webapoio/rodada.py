@@ -9,6 +9,7 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
 
 from . import cupons as cup
@@ -39,12 +40,19 @@ TITULO_MAX = 350
 # Fora: futura, sem_url, encurtador_nao_resolvido, erro_banco, erro_insert (podem dar certo depois).
 PERMANENTES = {'gravada', 'incompleta', 'status', 'tipo', 'oculta', 'tipo_preco', 'preco_texto', 'antiga',
                'loja_fora', 'url_invalida', 'url_longa', 'ml_social', 'vista_rodada', 'vista_fila', 'vista_oferta',
-               'mesmo_titulo', 'sem_preco'}
+               'mesmo_titulo', 'sem_preco', 'desconto_baixo'}
 INVALIDAS = {'incompleta', 'status', 'tipo', 'oculta', 'tipo_preco', 'preco_texto'}
 
 
 def rotulo_menu(url):
     return urlsplit(url).path or '/'
+
+
+def desconto_pct(de, por):
+    """`round((1 - por/de) * 100)` (CONTRATO §3, meio para cima); None sem `de` ou com `de <= por`."""
+    if de is None or por is None or de <= por:
+        return None
+    return int(((1 - por / de) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 @dataclass
@@ -491,6 +499,11 @@ class Rodada:
             return 'antiga', None
         if oferta.publicada - agora > FUTURO_MAX:
             return 'futura', None
+        # BSV-81: antes de qualquer requisição extra; sem `de` passa; Promobit sem mudança (regra 3)
+        if site.chave != PROMOBIT:
+            pct = desconto_pct(oferta.preco_de, oferta.preco_por)
+            if pct is not None and pct < self.cfg.get('desconto_min_pct', 15):
+                return 'desconto_baixo', None
 
         url = oferta.url
         if site.chave == PROMOBIT:

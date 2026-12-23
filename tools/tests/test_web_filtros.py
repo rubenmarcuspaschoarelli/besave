@@ -316,3 +316,77 @@ def test_promobit_sem_chave_slug_em_novas_vistas():
     _, rodada, _, _ = rodar(rotas, cfg(('PROMOBIT',)))
     assert 'PROMOBIT:2' in rodada.novas_vistas
     assert not any('slug' in k for k in rodada.novas_vistas)
+
+
+# -- BSV-81 Saída 2: desconto mínimo ------------------------------------------------------------------------
+
+@pytest.mark.parametrize('de,por,motivo', [
+    ('100.00', '85.00', None),               # 15%: passa (>= mínimo)
+    ('100.00', '86.00', 'desconto_baixo'),   # 14%
+    (None, '86.00', None),                   # sem "de": passa
+    ('86.00', '86.00', None),                # de == por: vira sem "de"
+    ('80.00', '86.00', None),                # de < por: vira sem "de"
+    ('100.00', '85.50', None),               # 14,5% arredonda para 15 (meio para cima)
+])
+def test_desconto_minimo_pechinchou(de, por, motivo):
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo_pechinchou(1, preco=por, antigo=de)]))}
+    res, _, _, banco = rodar(rotas, cfg(('PECHINCHOU',)))
+    assert _descartes(res) == ({} if motivo is None else {motivo: 1})
+    assert len(banco.gravadas) == (0 if motivo else 1)
+
+
+def test_desconto_e_sobre_o_de_nao_sobre_o_por():
+    # de=100, por=87: (1 - 87/100) = 13% -> descarta; sobre "por" daria (100/87 - 1) = 14,9% -> 15 passaria
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo_pechinchou(1, preco='87.00', antigo='100.00')]))}
+    c = cfg(('PECHINCHOU',))
+    c['desconto_min_pct'] = 14
+    res, *_ = rodar(rotas, c)
+    assert _descartes(res) == {'desconto_baixo': 1}
+
+
+def test_desconto_min_pct_zero_deixa_tudo_passar():
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo_pechinchou(1, preco='99.50', antigo='100.00')]))}
+    c = cfg(('PECHINCHOU',))
+    c['desconto_min_pct'] = 0
+    res, *_ = rodar(rotas, c)
+    assert res.gravadas == 1 and _descartes(res) == {}
+
+
+def test_desconto_configuravel():
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo_pechinchou(1, preco='75.00', antigo='100.00')]))}
+    c = cfg(('PECHINCHOU',))
+    c['desconto_min_pct'] = 30
+    res, *_ = rodar(rotas, c)
+    assert _descartes(res) == {'desconto_baixo': 1}
+
+
+def test_pelando_sem_de_passa_mesmo_com_discount_percentage():
+    rotas = {PEL: Resposta(200, pagina_pelando([deal_pelando(1, discountPercentage=1)]))}
+    res, *_ = rodar(rotas)
+    assert res.gravadas == 1 and _descartes(res) == {}
+
+
+def test_desconto_baixo_grava_vistas_e_nao_chama_encurtador_nem_banco():
+    promos = [promo_pechinchou(1, url='https://meli.la/abc', preco='90.00', antigo='100.00'),
+              promo_pechinchou(2, url='https://meli.la/def', preco='50.00', antigo='100.00')]
+    rotas = {PEC: Resposta(200, pagina_pechinchou(promos)),
+             'https://meli.la/def': Resposta(302, location='https://www.mercadolivre.com.br/x/p/MLB11223344')}
+    res, r, abrir, banco = rodar(rotas, cfg(('PECHINCHOU',)))
+    assert _descartes(res) == {'desconto_baixo': 1}
+    assert abrir.urls == [PEC, 'https://meli.la/def']
+    assert len(banco.consultas) == 1
+    assert set(r.novas_vistas) == {'PECHINCHOU:1:produto-1', 'PECHINCHOU:slug:produto-1',
+                                   'PECHINCHOU:2:produto-2', 'PECHINCHOU:slug:produto-2'}
+
+
+def test_desconto_baixo_nao_volta_na_rodada_seguinte(tmp_path):
+    promo = promo_pechinchou(1, preco='90.00', antigo='100.00')
+    rotas = {PEC: Resposta(200, pagina_pechinchou([promo]))}
+    _, r, _, _ = rodar(rotas, cfg(('PECHINCHOU',)))
+    caminho = str(tmp_path / 'vistas.json')
+    gravar_vistas(caminho, r.novas_vistas)
+    vistas = ler_vistas(caminho, AGORA)
+    c = cfg(('PECHINCHOU',))
+    c['desconto_min_pct'] = 0
+    res, *_ = rodar(rotas, c, vistas=vistas)
+    assert _descartes(res) == {'vista_local': 1}

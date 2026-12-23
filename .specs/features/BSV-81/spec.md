@@ -86,12 +86,12 @@ Open questions: none (o campo da categoria do Pechinchou, 1ª linha, segue como 
 | ID | Task | Status |
 | -- | ---- | ------ |
 | BSV81-01 | T1 | done |
-| BSV81-02 | T3 | pending |
-| BSV81-03 | T3 | pending |
-| BSV81-04 | T3 | pending |
-| BSV81-05 | T3 | pending |
+| BSV81-02 | T3 | done |
+| BSV81-03 | T3 | done |
+| BSV81-04 | T3 | done |
+| BSV81-05 | T3 | done |
 | BSV81-06 | T2 | done |
-| BSV81-07 | T3 | pending |
+| BSV81-07 | T3 | done |
 | BSV81-08 | T4 | pending |
 | BSV81-09 | T4 | pending |
 | BSV81-10 | T2 | done |
