@@ -34,7 +34,7 @@ leitura por área (Elas 30%, outras 5%) que só muda a ordem dos menus, sem recu
 | Fase A sequencial por área | Elas até a reserva ou a fonte acabar, depois a próxima área; rodízio só entre menus da mesma área | Critério de aceite: as 21 primeiras do Pelando de `/c/para-elas`, as 4 seguintes de `/c/tech-lover` | y |
 | Ordem das áreas | Elas; depois a ordem dos menus do Pelando no config; depois a dos valores de `areas_categoria` | "Elas primeiro e depois a ordem do config" | y |
 | Área com fonte | Pelando habilitado com menu mapeado na lista de menus, ou Pechinchou habilitado com slug mapeado | "cada outra área que tiver fonte nesta rodada" | y |
-| Fonte esgotada (`!`) | Todo menu do Pelando da área fechado (fim, site parado ou `por_menu` cheio) e, se a área tem slug no Pechinchou, o Pechinchou sem nada a ler (parado, ou menus fechados e sitemap acabado/sem meta) | "reserva não cheia e fonte esgotada" | y |
+| Fonte esgotada (`!`) | Todo menu do Pelando da área lido até o fim (`fim`) e, se a área tem slug no Pechinchou, os menus dele no fim e o complemento acabado (ou sem meta/sitemap). Site parado por teto, bloqueio ou pausa **não** conta (ciclo 1 do Verifier) | "fonte esgotada" = a área leu tudo o que tinha; parar por teto não é falta de oferta | y |
 | `sem_mapa` (DEBUG) | Conta slugs das **gravadas** do Pechinchou sem mapeamento | Decompõe o `sem_area` da mesma linha | y |
 | `cota_area_pct` sem `_outras` | Outras áreas com 0% | Chave opcional | y |
 | `areas_menu` só no Pelando, `areas_categoria` só no Pechinchou | Chave no site errado é ignorada | Spec define uma chave por site | y |

@@ -232,9 +232,9 @@ Linha de área (BSV-81, sempre INFO, sem Telegram):
 ```
 
 `ÁREA=gravadas/reserva`, só das áreas com fonte nesta rodada, Elas primeiro; `(36%)` = Elas sobre o total
-gravado; `!` = reserva não cheia **e** fonte esgotada (menus da área no fim ou site parado; para slug do
-Pechinchou, o Pechinchou sem mais nada a ler). Sem `!` e abaixo da reserva = a rodada acabou antes (teto,
-prazo). `sem_area` = gravadas sem área (menus gerais, sitemap do Pelando, slug sem mapa). Com `log_debug`,
+gravado; `!` = reserva não cheia **e** fonte esgotada: os menus da área foram lidos até a última oferta (para
+slug do Pechinchou, os menus dele no fim e o complemento do sitemap acabado). Sem `!` e abaixo da reserva = a
+fonte ainda tinha oferta e a rodada parou antes (`teto` do site, `teto_rodada`, prazo, bloqueio ou pausa). `sem_area` = gravadas sem área (menus gerais, sitemap do Pelando, slug sem mapa). Com `log_debug`,
 `[area] sem_mapa: saude(3), bebidas(1)` lista os slugs do Pechinchou sem área.
 
 Linha de redirect do Promobit (uma por chamada):

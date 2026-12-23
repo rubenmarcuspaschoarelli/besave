@@ -301,13 +301,13 @@ class Rodada:
                     break  # fonte da área esgotada
 
     def _fonte_esgotada(self, area):
-        """Nada mais a ler para a área nesta rodada: menus do Pelando no fim (ou site parado) e, se a área
-        tem slug no Pechinchou, o Pechinchou parado ou com menus e complemento acabados."""
+        """A área leu tudo o que tinha: menus do Pelando da área lidos até o fim e, se a área tem slug no
+        Pechinchou, os menus dele no fim e o complemento acabado. Site parado (teto, bloqueio, pausa) não conta."""
         pel, pec = self._site(PELANDO), self._site(PECHINCHOU)
         for m in pel.menus if pel else []:
-            if self._areas_menu.get(m.rotulo) == area and not (m.fim or pel.parado):
+            if self._areas_menu.get(m.rotulo) == area and not m.fim:
                 return False
-        if pec and area in self._areas_categoria.values() and not pec.parado:
+        if pec and area in self._areas_categoria.values():
             if not all(m.fim for m in pec.menus):
                 return False
             if pec.meta is not None and pec.sitemap_cfg and not pec._sm_fim and pec.gravadas < pec.meta:

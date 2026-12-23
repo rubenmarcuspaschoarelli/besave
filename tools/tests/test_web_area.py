@@ -150,18 +150,22 @@ def test_teto_do_site_vale_na_fase_a():
     rotas = {ELAS: _pelando(100, 30), TECH: _pelando(200, 10), PEL: _pelando(300, 10)}
     c = _cfg_fase_a()
     c['sites']['PELANDO']['teto'] = 15
-    _res, _, abrir, banco = rodar(rotas, c)
+    res, _, abrir, banco = rodar(rotas, c)
     assert _urls(banco) == _ids(100, 0, 15)
     assert abrir.urls == [ELAS]
+    # parou pelo teto do site com ofertas no menu: reserva não cheia, mas a fonte não acabou (sem `!`)
+    assert res.esgotadas == set()
 
 
 def test_teto_rodada_vale_na_fase_a():
     rotas = {ELAS: _pelando(100, 30), TECH: _pelando(200, 30), PEL: _pelando(300, 10)}
     c = _cfg_fase_a(teto=10)
     c['cota_area_pct'] = {'ELAS': 100, 'TECH': 100}
-    _res, _, abrir, banco = rodar(rotas, c)
+    res, _, abrir, banco = rodar(rotas, c)
     assert _urls(banco) == _ids(100, 0, 10)
     assert abrir.urls == [ELAS]
+    # Tech 0/10 sem `!`: a rodada acabou no teto_rodada, o menu nem foi lido
+    assert res.esgotadas == set()
 
 
 def test_rodizio_entre_menus_da_mesma_area_na_fase_a():
@@ -281,3 +285,48 @@ def test_cli_loga_a_linha_area_e_sem_mapa(tmp_path):
     area = [x for x in linhas if x[1].startswith('[area]')]
     assert area == [('INFO', '[area] ELAS=3/21! (60%) TECH=1/4! MEU_LAR=0/4! sem_area=1 total=5'),
                     ('DEBUG', '[area] sem_mapa: saude(1)')]
+
+
+# -- ciclo 1 do Verifier: lado "sem !" e pausa na fase A ------------------------------------------------------
+
+def test_fase_a_respeita_a_pausa_do_pelando():
+    from datetime import timedelta
+
+    from web_falso import AGORA, AbrirFalso, BancoFalso
+    from webapoio.http import Http
+    from webapoio.rodada import Rodada
+    promos = [_promo(500 + i, 'moda-beleza-e-perfumaria') for i in range(2)]
+    abrir = AbrirFalso({ELAS: _pelando(100, 30), PEC: Resposta(200, pagina_pechinchou(promos))})
+    c = cfg(('PELANDO', 'PECHINCHOU'), por_menu=10, teto=70, menus={'PELANDO': [ELAS], 'PECHINCHOU': [PEC]})
+    r = Rodada(c, Http('UA', (0, 0), abrir=abrir, dormir=lambda s: None), BancoFalso(), lambda: AGORA, {},
+               pausas={'PELANDO': AGORA + timedelta(hours=1)})
+    res = r.executar()
+    assert abrir.urls == [PEC]
+    # Elas sem `!`: o menu do Pelando nem foi lido; Tech e Meu Lar só têm o Pechinchou, que acabou
+    assert res.gravadas == 2 and res.esgotadas == {'TECH', 'MEU_LAR'}
+
+
+def test_area_so_do_pechinchou_sem_exclamacao_se_o_menu_nao_acabou():
+    from webapoio.rodada import linhas_area
+    promos = [_promo(500 + i, 'saude') for i in range(3)]
+    rotas = {PEC: Resposta(200, pagina_pechinchou(promos))}
+    c = cfg(('PECHINCHOU',), teto=70)
+    c['sites']['PECHINCHOU']['teto'] = 1
+    res, *_ = rodar(rotas, c)
+    assert linhas_area(res)[0] == '[area] ELAS=0/21 (0%) TECH=0/4 MEU_LAR=0/4 sem_area=1 total=1'
+
+
+def test_area_do_pechinchou_sem_exclamacao_com_complemento_pendente():
+    from web_falso import pagina_pechinchou_promo, sm_xml
+    from webapoio.rodada import linhas_area
+    sitemap = 'https://pechinchou.com.br/sitemap/last-offers.xml'
+    menu = [_promo(500, 'saude'), _promo(501, 'saude'), promo_pechinchou(509, status='CLOSED')]
+    rotas = {PEC: Resposta(200, pagina_pechinchou(menu)),
+             sitemap: Resposta(200, sm_xml('a', 'b', base='https://pechinchou.com.br/promo/')),
+             'https://pechinchou.com.br/promo/a': Resposta(200, pagina_pechinchou_promo(_promo(502, 'saude')))}
+    c = cfg(('PECHINCHOU',), teto=3)
+    c['sites']['PECHINCHOU'].update({'meta': 20, 'sitemap': sitemap})
+    res, _, abrir, _ = rodar(rotas, c)
+    # menu lido até o fim; o complemento (meta 20) ainda tinha o que ler quando o teto_rodada 3 parou a rodada
+    assert abrir.urls == [PEC, sitemap, 'https://pechinchou.com.br/promo/a']
+    assert linhas_area(res)[0] == '[area] ELAS=0/1 (0%) TECH=0/1 MEU_LAR=0/1 sem_area=3 total=3'
