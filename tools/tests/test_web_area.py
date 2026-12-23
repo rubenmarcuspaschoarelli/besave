@@ -198,3 +198,86 @@ def test_nada_recusado_por_area_cheia():
     assert [g['origem'] for g in banco.gravadas] == ['PELANDO'] * 21 + ['PECHINCHOU'] * 5
     # Tech e Meu Lar têm fonte só no Pechinchou (slug), que acabou sem nenhuma delas
     assert res.areas['ELAS'] == 26 and res.esgotadas == {'TECH', 'MEU_LAR'}
+
+
+# -- Saída 5: linha [area] ---------------------------------------------------------------------------------
+
+def _resultado(total, reservas, areas, esgotadas=(), sem_mapa=None):
+    from collections import Counter
+
+    from webapoio.rodada import Resultado
+    return Resultado(gravadas=total, reservas=reservas, areas=Counter(areas), esgotadas=set(esgotadas),
+                     sem_mapa=Counter(sem_mapa or {}))
+
+
+def test_linha_area_inteira_com_e_sem_exclamacao():
+    from webapoio.rodada import linhas_area
+    r = _resultado(58, {'ELAS': 21, 'TECH': 4, 'MEU_LAR': 4, 'FAMILIA': 4},
+                   {'ELAS': 21, 'TECH': 5, 'MEU_LAR': 4, 'FAMILIA': 2}, esgotadas={'FAMILIA'})
+    assert linhas_area(r) == (
+        '[area] ELAS=21/21 (36%) TECH=5/4 MEU_LAR=4/4 FAMILIA=2/4! sem_area=26 total=58', None)
+
+
+def test_linha_area_elas_esgotada_e_percentual_meio_para_cima():
+    from webapoio.rodada import linhas_area
+    r = _resultado(8, {'ELAS': 21, 'TECH': 4}, {'ELAS': 1, 'TECH': 4}, esgotadas={'ELAS'})
+    assert linhas_area(r)[0] == '[area] ELAS=1/21! (13%) TECH=4/4 sem_area=3 total=8'
+
+
+def test_linha_area_sem_gravadas():
+    from webapoio.rodada import linhas_area
+    assert linhas_area(_resultado(0, {'ELAS': 21}, {}))[0] == '[area] ELAS=0/21 (0%) sem_area=0 total=0'
+
+
+def test_linha_sem_mapa_em_ordem_de_contagem():
+    from webapoio.rodada import linhas_area
+    r = _resultado(6, {}, {}, sem_mapa={'saude': 1, 'bebidas': 3, '-': 1, 'automotivo': 1})
+    assert linhas_area(r) == ('[area] sem_area=6 total=6',
+                              '[area] sem_mapa: bebidas(3), -(1), automotivo(1), saude(1)')
+
+
+def test_linha_area_da_rodada_com_fonte_esgotada():
+    from webapoio.rodada import linhas_area
+    deals = [deal_pelando(100 + i) for i in range(8)] + [deal_pelando(190 + i, status='expired') for i in range(3)]
+    rotas = {ELAS: Resposta(200, pagina_pelando(deals)), TECH: _pelando(200, 10), PEL: _pelando(300, 2)}
+    res, *_ = rodar(rotas, _cfg_fase_a())
+    # Elas: 8/21 e o menu acabou; Tech: 4 na fase A + 6 na fase B; /recentes: 2 sem área
+    assert linhas_area(res) == ('[area] ELAS=8/21! (40%) TECH=10/4 sem_area=2 total=20', None)
+
+
+def test_cli_loga_a_linha_area_e_sem_mapa(tmp_path):
+    import logging
+
+    from web_falso import AGORA, AbrirFalso, Avisos, BancoFalso
+    from webapoio import cli
+    from webapoio.http import Http
+
+    conf = tmp_path / 'conf'
+    conf.mkdir()
+    (conf / 'config.json').write_text(json.dumps({'pausa_s': [0, 0], 'sites': {
+        'PELANDO': {'habilitado': True, 'menus': [ELAS], 'teto': None, 'sitemap': None},
+        'PROMOBIT': {'habilitado': False},
+        'PECHINCHOU': {'habilitado': True, 'menus': [PEC], 'teto': None, 'sitemap': None}}}), encoding='utf-8')
+    promos = [_promo(500, 'saude'), _promo(501, 'eletronicos')]
+    abrir = AbrirFalso({ELAS: _pelando(100, 3), PEC: Resposta(200, pagina_pechinchou(promos))})
+    linhas = []
+
+    class Coleta(logging.Handler):
+        def emit(self, record):
+            linhas.append((record.levelname, record.getMessage()))
+
+    logger = logging.getLogger('captura_web')
+    h, nivel = Coleta(), logger.level
+    logger.addHandler(h)
+    logger.setLevel(logging.DEBUG)
+    try:
+        codigo = cli.main(['--simular'], base=str(tmp_path), configurar=False, avisador=Avisos(),
+                          agora=lambda: AGORA, fazer_banco=lambda c: BancoFalso(),
+                          fazer_http=lambda ua, p, **kw: Http(ua, p, abrir=abrir, dormir=lambda s: None, **kw))
+    finally:
+        logger.removeHandler(h)
+        logger.setLevel(nivel)
+    assert codigo == 0
+    area = [x for x in linhas if x[1].startswith('[area]')]
+    assert area == [('INFO', '[area] ELAS=3/21! (60%) TECH=1/4! MEU_LAR=0/4! sem_area=1 total=5'),
+                    ('DEBUG', '[area] sem_mapa: saude(1)')]

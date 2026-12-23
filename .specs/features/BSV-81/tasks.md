@@ -118,7 +118,7 @@ T7
 **Gate**: build
 **Done when**:
 
-- [ ] linha inteira com e sem `!`; `sem_mapa` em DEBUG; CLI loga a linha
+- [x] linha inteira com e sem `!`; `sem_mapa` em DEBUG; CLI loga a linha
 
 ### T7: README e exemplo
 

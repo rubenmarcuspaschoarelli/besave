@@ -732,6 +732,26 @@ def linhas_meta(resultado, cfg):
     return saida
 
 
+def linhas_area(resultado):
+    """(linha INFO `[area]`, linha DEBUG `[area] sem_mapa: …` ou None) — BSV-81 Saída 5."""
+    total = resultado.gravadas
+    partes = []
+    for area, res in resultado.reservas.items():
+        g = resultado.areas[area]
+        parte = f'{area}={g}/{res}' + ('!' if area in resultado.esgotadas else '')
+        if area == 'ELAS':
+            pct = int((Decimal(100 * g) / total).quantize(Decimal(1), rounding=ROUND_HALF_UP)) if total else 0
+            parte += f' ({pct}%)'
+        partes.append(parte)
+    sem_area = total - sum(resultado.areas.values())
+    info = ' '.join(['[area]', *partes, f'sem_area={sem_area}', f'total={total}'])
+    debug = None
+    if resultado.sem_mapa:
+        itens = sorted(resultado.sem_mapa.items(), key=lambda kv: (-kv[1], kv[0]))
+        debug = '[area] sem_mapa: ' + ', '.join(f'{s}({n})' for s, n in itens)
+    return info, debug
+
+
 def linhas_resumo(resultado):
     """Linhas do resumo para o log, por site e menu."""
     saida = []
