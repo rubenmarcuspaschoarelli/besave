@@ -1,10 +1,64 @@
 # BSV-81 — validation.md
 
-**Veredito (ciclo 2): FAIL**. Os 5 sobreviventes do ciclo 1 morreram, e também todos os mutantes da regra nova do `!`,
+**Veredito (ciclo 3): PASS** para código, testes, README e `config.example.json`. Todos os critérios testáveis têm
+evidência, e todos os mutantes não equivalentes dos 3 ciclos morreram. O teste real fica **PENDENTE DO DONO** e
+bloqueia o merge.
+
+**Result**: PASS
+
+## Ciclo 3 (commit verificado `ace12f5`; diff `419abc9..ace12f5`)
+
+- Verificado por: sub-agente Verifier independente (autor ≠ verificador), 23/12/2026.
+- Mudança: o complemento do Pechinchou só conta como esgotado com o sitemap lido até o fim
+  (`tools/capture-web-apoio/webapoio/rodada.py:313`, `not pec._sm_fim`); `meta` cheia é cota, não fim (decisão do
+  dono no gap 2 do ciclo 2). Testes novos: `tools/tests/test_web_area.py:347-352` (sitemap com 2 páginas 404, menu no
+  fim: `abrir.urls` inteiro e linha `'[area] ELAS=0/21! (0%) TECH=0/4! MEU_LAR=0/4! sem_area=2 total=2'`) e
+  `:355-360` (`meta` 2 cheia: `abrir.urls == [PEC]` e a mesma linha sem `!`). README (`README.md:235-237`) e premissa
+  (`spec.md:37`) dizem a mesma regra; ela é coerente com a Saída 5 ("fonte esgotada") e com o ciclo 2 ("parar por
+  cota ou teto não conta").
+
+### Sensor (ciclo 3): um mutante por vez, `pytest -q -x` nos 6 arquivos `test_web_*`, revertido com `git checkout --`; porcelain vazio antes e depois
+
+| id | mutante | resultado |
+|---|---|---|
+| N8 | complemento sem `not pec._sm_fim` (sitemap acabado nunca dá `!`) | MORTO (`test_area_do_pechinchou_com_exclamacao_quando_o_complemento_acaba`) |
+| N9 | volta `and pec.gravadas < pec.meta` (`meta` cheia conta como fim) | MORTO (`test_area_do_pechinchou_sem_exclamacao_com_meta_cheia`) |
+| N6 | sem a checagem do complemento (texto novo da linha 313) | MORTO (`test_area_do_pechinchou_sem_exclamacao_com_complemento_pendente`) |
+| M1–M8 | os 8 mínimos da spec | todos MORTOS |
+| M10, M24, N3, N4, M33, N7 | regra do `!` e pausa na fase A (ciclos 1 e 2) | todos MORTOS |
+
+### Gates (ciclo 3)
+
+| comando | resultado |
+|---|---|
+| `cd tools/capture-chat-groups && python -m unittest discover -s tests` | `Ran 21 tests ... OK` |
+| `cd tools && python -m ruff check vps/ tests/ capture-web-apoio/` | `All checks passed!` |
+| `cd tools && python -m pytest -q` (suíte inteira, por último) | `1506 passed, 58 skipped in 263.78s` |
+| `shellcheck` | não instalado (Windows nem WSL); a branch não toca `tools/vps/*.sh` |
+
+### Gaps restantes (informativos, não bloqueiam)
+
+1. A spec diz `results[].category.slug`; o real é `subcategory.category.slug` (fixture e 5 listas reais). O código
+   lê os dois (`extrair.py:156-162`). A PR deve registrar isso e propor a correção da spec.
+2. Com `por_menu` menor que a reserva de Elas, `/c/para-elas` não volta na fase B (leitura de "o rodízio de hoje, sem
+   mudança"). Vale citar no resumo da PR.
+3. Equivalentes: M15 e M27 (justificativa no ciclo 1).
+
+### Gate de estado (ciclo 3)
+
+`python .claude/skills/tlc-spec-driven/scripts/validate_state.py BSV-81` → `validate_state: 0 error(s) across [BSV-81]` (exit 0).
+
+### Pendências do dono (bloqueiam o merge)
+
+Os 5 passos do "Real (dono)" da spec, listados no ciclo 1.
+
+---
+
+# Ciclo 2 (histórico)
+
+Resultado do ciclo 2: **FAIL**. Os 5 sobreviventes do ciclo 1 morreram, e também todos os mutantes da regra nova do `!`,
 com uma exceção: o lado positivo do complemento do Pechinchou ("sitemap acabou abaixo da `meta`" → `!`) não tem teste,
 e o mutante N8 sobreviveu. Os gates passaram. O teste real fica **PENDENTE DO DONO** e bloqueia o merge.
-
-**Result**: FAIL
 
 ## Ciclo 2 (commit verificado `b5be012`; diff `a8d9940..b5be012`)
 
