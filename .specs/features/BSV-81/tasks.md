@@ -94,7 +94,7 @@ T7
 **Gate**: quick
 **Done when**:
 
-- [ ] `/c/para-elas` → ELAS, `/recentes` → sem área, slug mapeado → área, sem mapa → sem área, linha gravada sem área
+- [x] `/c/para-elas` → ELAS, `/recentes` → sem área, slug mapeado → área, sem mapa → sem área, linha gravada sem área
 
 ### T5: Reserva e fases A/B
 

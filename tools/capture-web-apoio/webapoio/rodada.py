@@ -120,6 +120,8 @@ class Resultado:
     prazo_atingido: bool = False
     ultimo_passo: str | None = None
     prazo_min: int = 25
+    areas: Counter = field(default_factory=Counter)     # gravadas por área da captura (BSV-81)
+    sem_mapa: Counter = field(default_factory=Counter)  # gravadas do Pechinchou com slug sem área
 
 
 def mensagem(resultado):
@@ -164,6 +166,8 @@ class Rodada:
         self._prazo_dt = agora() + timedelta(minutes=prazo_min)
         self._prazo_min = prazo_min
         self.r = Resultado(prazo_min=prazo_min)
+        self._areas_menu = (cfg['sites'].get(PELANDO) or {}).get('areas_menu') or {}
+        self._areas_categoria = (cfg['sites'].get(PECHINCHOU) or {}).get('areas_categoria') or {}
         self.sites = []
         for chave in ORDEM_SITES:
             s = cfg['sites'].get(chave) or {}
@@ -482,11 +486,24 @@ class Rodada:
         menu.gravadas += 1
         menu.resumo.gravadas += 1
         self.r.gravadas += 1
+        area = self.area_captura(site, menu, oferta)
+        if area:
+            self.r.areas[area] += 1
+        elif site.chave == PECHINCHOU:
+            self.r.sem_mapa[oferta.categoria or '-'] += 1
         self.r.linhas.append(linha)
         if linha.get('id') is not None:
             menu.resumo.ids.append(linha['id'])
             self.r.ids.append(linha['id'])
         return True
+
+    def area_captura(self, site, menu, oferta):
+        """Área da captura (BSV-81): menu do Pelando ou categoria do Pechinchou; só para cota e log."""
+        if site.chave == PELANDO:
+            return self._areas_menu.get(menu.rotulo) if menu.rotulo != 'sitemap' else None
+        if site.chave == PECHINCHOU:
+            return self._areas_categoria.get(oferta.categoria)
+        return None
 
     # -- filtros, na ordem da Saída 3 ----------------------------------------------------------------
     def _avaliar(self, site, oferta):

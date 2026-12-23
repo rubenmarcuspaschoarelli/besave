@@ -153,6 +153,15 @@ def extrair_promobit(pagina):
                    _promobit)
 
 
+def _categoria_pechinchou(item):
+    """`category.slug` do item; nas listas reais (23/12/2026) só existe `subcategory.category.slug`."""
+    sub = item.get('subcategory')
+    for c in (item.get('category'), sub.get('category') if isinstance(sub, dict) else None):
+        if isinstance(c, dict) and _texto(c.get('slug')):
+            return _texto(c.get('slug'))
+    return ''
+
+
 def _pechinchou(item):
     por = reais(item.get('price'))
     store = item.get('store') if isinstance(item.get('store'), dict) else {}
@@ -160,7 +169,7 @@ def _pechinchou(item):
     of = Oferta(PECHINCHOU, f"{item['id']}:{item['slug']}", _texto(item['title']), por,
                 _preco_de(reais(item.get('old_price')), por), data_iso(item['created_at']),
                 url=_texto(item['long_url']), loja_origem=_texto(store.get('slug_url')),
-                cupons=[c for c in cupons if isinstance(c, str)])
+                cupons=[c for c in cupons if isinstance(c, str)], categoria=_categoria_pechinchou(item))
     if item.get('status') != 'ACTIVE':
         of.invalida = 'status'
     elif item.get('is_any_text_price'):
