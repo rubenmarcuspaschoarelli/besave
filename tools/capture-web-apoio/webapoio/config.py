@@ -15,6 +15,10 @@ UA_PADRAO = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 
 HOSTS = {PELANDO: 'www.pelando.com.br', PROMOBIT: 'www.promobit.com.br', PECHINCHOU: 'pechinchou.com.br'}
 
+# Enum `Area` do CONTRATO §2.3 (BSV-81: área da captura, só para cota e log).
+AREAS = ('TECH', 'PLAYERS', 'MEU_LAR', 'ELAS', 'ELES', 'CULTURA', 'FAMILIA', 'PETS', 'ESPORTE_VIDA', 'OUTROS')
+OUTRAS = '_outras'
+
 LIMITE_TAREFA_MIN = 30  # limite do Agendador (agendar.ps1); prazo_rodada_min + http_total_s/60 < isso
 
 PADROES = {
@@ -29,9 +33,11 @@ PADROES = {
     'prazo_rodada_min': 25,
     'http_total_s': 60,
     'log_debug': False,
+    'desconto_min_pct': 15,
+    'cota_area_pct': {'ELAS': 30, OUTRAS: 5},
     'sites': {
         PELANDO: {
-            'habilitado': True, 'teto': 30,
+            'habilitado': True, 'teto': 40,
             'meta': 20, 'complemento_max': 60,
             'sitemap': 'https://www.pelando.com.br/sitemaps/promotions_recent.xml',
             'menus': [
@@ -46,6 +52,15 @@ PADROES = {
                 'https://www.pelando.com.br/c/esporte-e-vida',
                 'https://www.pelando.com.br/c/para-eles',
             ],
+            'areas_menu': {
+                '/c/para-elas': 'ELAS',
+                '/c/para-minha-familia': 'FAMILIA',
+                '/c/para-meu-lar': 'MEU_LAR',
+                '/c/cultura': 'CULTURA',
+                '/c/tech-lover': 'TECH',
+                '/c/esporte-e-vida': 'ESPORTE_VIDA',
+                '/c/para-eles': 'ELES',
+            },
         },
         PROMOBIT: {'habilitado': True, 'teto': 4, 'intervalo_redirect_s': 60, 'redirect_max': 6, 'menus': [
             'https://www.promobit.com.br/',
@@ -64,6 +79,11 @@ PADROES = {
                 'https://pechinchou.com.br/pechinchas',
                 'https://pechinchou.com.br/lojas/amazon',
             ],
+            'areas_categoria': {
+                'moda-beleza-e-perfumaria': 'ELAS',
+                'eletronicos': 'TECH',
+                'ar-e-ventilacao': 'MEU_LAR',
+            },
         },
     },
 }
@@ -90,6 +110,11 @@ VALIDADORES = {
     'prazo_rodada_min': _inteiro_positivo,
     'http_total_s': _inteiro_positivo,
     'log_debug': lambda v: isinstance(v, bool),
+    'desconto_min_pct': lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 90,
+    'cota_area_pct': lambda v: (isinstance(v, dict) and bool(v)
+                                and all(k in AREAS or k == OUTRAS for k in v)
+                                and all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 100
+                                        for x in v.values())),
 }
 SECRETOS = ('db', 'alerta')
 
@@ -107,6 +132,20 @@ def menu_permitido(site, url):
 
 
 _CAMPOS_PROMOBIT_INT = ('intervalo_redirect_s', 'redirect_max')
+
+# chave de área por site (BSV-81): {texto: Area}; Pelando = path do menu, Pechinchou = slug da categoria
+_CHAVE_AREA = {PELANDO: 'areas_menu', PECHINCHOU: 'areas_categoria'}
+
+
+def _mapa_area(v, chave):
+    if not isinstance(v, dict):
+        return False
+    for k, a in v.items():
+        if not isinstance(k, str) or not k.strip() or a not in AREAS:
+            return False
+        if chave == 'areas_menu' and not k.startswith('/'):
+            return False
+    return True
 
 
 def _sites(bruto):
@@ -161,6 +200,14 @@ def _sites(bruto):
                     sites[chave]['sitemap'] = v
                 else:
                     log.warning('config: sites.%s.sitemap invalido; usando o padrao', chave)
+        campo_area = _CHAVE_AREA.get(chave)
+        if campo_area and campo_area in s:
+            v = s[campo_area]
+            if _mapa_area(v, campo_area):
+                sites[chave][campo_area] = {k.strip(): a for k, a in v.items()}
+            else:
+                log.warning('config: sites.%s.%s invalido (area fora do enum?); usando o padrao',
+                            chave, campo_area)
         if 'menus' not in s:
             continue
         menus = s['menus']

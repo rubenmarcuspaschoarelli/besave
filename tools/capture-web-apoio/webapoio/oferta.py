@@ -24,6 +24,7 @@ class Oferta:
     cupons: list = field(default_factory=list)
     invalida: str | None = None
     slug: str = ''
+    categoria: str = ''   # slug da categoria no site (Pechinchou); só para a área da captura (BSV-81)
 
     @property
     def chave_local(self):

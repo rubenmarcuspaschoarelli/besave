@@ -11,7 +11,9 @@ Serve de complemento e de reserva quando o WhatsApp cai.
 - Pausa aleatória de 3–6 s entre todas as requisições; 403/429 para o site na rodada e grava pausa em `estado/pausas.json` (ver §Pausa automática após bloqueio).
 - Grava só a URL **limpa** da loja (`/dp/{ASIN}`, ML sem query, `/product/{shop}/{item}`): marca de afiliado
   de terceiro (`tag=`, `matt_`, `utm_`...) nunca vai para o banco nem para o log.
-- Cotas: até 10 por menu, 30 por site (Pelando/Pechinchou) e 70 por rodada, em rodízio entre os sites.
+- Cotas: até 10 por menu, 40 no Pelando e 30 no Pechinchou por site, e 70 por rodada, em rodízio entre os sites.
+- Desconto mínimo de 15% quando o site mostra o preço "de"; reserva de leitura por área (Elas 30%, outras 5%).
+  Ver §Desconto mínimo e área da captura (BSV-81).
 - Meta por site (Pelando/Pechinchou): se os menus não atingirem a meta (padrão 20), o complemento baixa
   páginas individuais do sitemap do site até completar ou esgotar `complemento_max` (padrão 60) páginas.
 - Pula oferta já vista: estado local de 7 dias (`estado/vistas.json`), mesma rodada, mesmo produto na fila
@@ -74,7 +76,7 @@ Uma rodada por vez: a segunda instância sai com código 2. Saída 1 = banco for
 ### Agendamento
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\agendar.ps1            # 08:00, 12:00 e 17:00
+powershell -ExecutionPolicy Bypass -File .\agendar.ps1            # 08:00, 10:00, 12:00, 15:00, 17:00 e 20:00
 powershell -ExecutionPolicy Bypass -File .\agendar.ps1 -Horarios 09:00,18:00
 powershell -ExecutionPolicy Bypass -File .\agendar.ps1 -Mostrar   # só mostra o que registraria
 powershell -ExecutionPolicy Bypass -File .\agendar.ps1 --remover
@@ -82,6 +84,8 @@ powershell -ExecutionPolicy Bypass -File .\agendar.ps1 --remover
 
 Tarefa `besave-captura-web`: usuário atual, só quando logado, sem "executar assim que possível" (PC desligado
 no horário = rodada perdida), sem repetição, limite de 30 min. Usa `.venv\Scripts\python.exe` (ou `-Python`).
+Seis rodadas por dia desde a BSV-81; rodada perdida com o PC dormindo é aceita. Depois de mudar os horários,
+rode `agendar.ps1` de novo (o `-Force` substitui a tarefa) e confira com `-Mostrar`.
 
 ## Pausa automática após bloqueio (BSV-70)
 
@@ -117,6 +121,78 @@ esgotar `complemento_max` páginas (padrão 60). Uma página por turno, em rodí
 - Página 404 no sitemap: slug marcado como permanente no estado local (não tenta de novo nos
   próximos 7 dias).
 - 403/429: mesmo comportamento dos menus — pausa automática (`pausa_bloqueio_horas`, padrão 12 h).
+
+## Desconto mínimo e área da captura (BSV-81)
+
+**Desconto mínimo (`desconto_min_pct`, padrão 15; 0..90; `0` desliga).** Desconto = `round((1 - por/de) × 100)`
+(meio para cima), a conta do CONTRATO §3, só quando o site dá o preço "de" e `de > por`. Abaixo do mínimo →
+descarte `desconto_baixo`, permanente (entra no `vistas.json`). O filtro roda com os filtros de lista, antes de
+qualquer requisição extra (encurtador, banco). **Oferta sem "de" passa**: o robô das lojas confere o preço real
+depois. No Pelando a lista não traz o "de" (o `discountPercentage` não é usado), então o Pelando passa inteiro.
+O Promobit não usa o filtro.
+
+**Área da captura** é **de onde veio** a oferta, não a área do site: serve só para a reserva e o log, não vai
+para a fila e não substitui o classificador do robô das lojas (`DS_COMUNIDADE`).
+
+- Pelando: pelo menu, em `sites.PELANDO.areas_menu` (path do menu → área): `/c/para-elas` → `ELAS`,
+  `/c/para-minha-familia` → `FAMILIA`, `/c/para-meu-lar` → `MEU_LAR`, `/c/cultura` → `CULTURA`,
+  `/c/tech-lover` → `TECH`, `/c/esporte-e-vida` → `ESPORTE_VIDA`, `/c/para-eles` → `ELES`. `/recentes`,
+  `/mais-baratos`, `/mais-quentes` e o sitemap ficam sem área.
+- Pechinchou: pela categoria do item, em `sites.PECHINCHOU.areas_categoria` (slug → área). O slug vem de
+  `subcategory.category.slug` (as listas de 23/12/2026 não trazem `category` no topo; se vier, vence). Padrão:
+  `moda-beleza-e-perfumaria` → `ELAS`, `eletronicos` → `TECH`, `ar-e-ventilacao` → `MEU_LAR`. Slug sem mapa →
+  sem área.
+- Valores = enum `Area` do CONTRATO §2.3 (`TECH`, `PLAYERS`, `MEU_LAR`, `ELAS`, `ELES`, `CULTURA`, `FAMILIA`,
+  `PETS`, `ESPORTE_VIDA`, `OUTROS`). Um valor fora do enum derruba a chave inteira para o padrão, com WARN.
+
+**Completar `areas_categoria`:** ligue `log_debug` por um dia e veja a linha `[area] sem_mapa: slug(n), …` (os
+slugs das gravadas do Pechinchou sem área, do mais frequente ao menos); acrescente os que fizerem sentido no
+`conf/config.json`, mantendo os três do padrão (a chave substitui a tabela inteira).
+
+Bloco do dono para o `conf/config.json` (em `sites.PECHINCHOU`), com as categorias das listas de 23/12/2026; o
+padrão do código continua só com os três acima:
+
+```json
+"areas_categoria": {
+  "moda-beleza-e-perfumaria": "ELAS",
+  "eletronicos": "TECH",
+  "informatica": "TECH",
+  "telefonia": "TECH",
+  "ar-e-ventilacao": "MEU_LAR",
+  "bebidas": "MEU_LAR",
+  "supermercado": "MEU_LAR",
+  "eletroportateis": "MEU_LAR",
+  "utilidades-domesticas": "MEU_LAR",
+  "eletrodomesticos": "MEU_LAR",
+  "moveis-e-decoracao": "MEU_LAR",
+  "ferramentas-e-casa": "MEU_LAR",
+  "cama-mesa-e-banho": "MEU_LAR",
+  "esporte-e-lazer": "ESPORTE_VIDA",
+  "criancas-e-bebes": "FAMILIA",
+  "papelaria-e-escritorio": "CULTURA",
+  "livros-e-midias": "CULTURA",
+  "automotivo": "ELES",
+  "outros": "OUTROS"
+}
+```
+
+`saude` fica **sem área** de propósito (decisão do dono): mistura suplemento, remédio e aparelho; não é beleza.
+
+**Reserva (`cota_area_pct`, padrão `{"ELAS": 30, "_outras": 5}`).** Reserva da área =
+`ceil(pct × teto_rodada / 100)`; com `teto_rodada` 70: Elas 21, cada outra área com fonte nesta rodada (menu
+mapeado do Pelando ou slug mapeado do Pechinchou) 4. `_outras` vale para toda área sem chave própria.
+
+- **Fase A:** antes do rodízio, a rodada lê **só os menus de área do Pelando**, área a área — Elas primeiro,
+  depois a ordem dos menus no config —, até a reserva encher ou o menu acabar. Nessa fase o `por_menu` vale o
+  maior entre `por_menu` e a reserva (Elas cabe num menu só); o `teto` do site e o `teto_rodada` continuam
+  valendo. O `teto` do Pelando é 40 (BSV-81, decisão do dono de 23/12/2026): com 30, Elas 21 + 4 por área
+  fechavam o site na fase A e os menus gerais (`/recentes`, `/mais-baratos`, `/mais-quentes`) ficavam sem vaga.
+  Se as sete reservas encherem (21 + 6 × 4 = 45), a fase A sozinha ainda fecha os 40; na prática os menus de
+  área raramente enchem. O Pechinchou não tem fase A: as ofertas dele contam para a área quando chegam na fase B.
+- **Fase B:** o rodízio de sempre, com o que sobrou do `teto` e do `teto_rodada`. Cada menu continua da
+  posição em que parou na fase A (nenhuma oferta lida duas vezes), e as gravadas da fase A contam no
+  `por_menu` (Elas, com 21, não volta). Toda gravada da fase B também conta para a área.
+- A cota **não recusa oferta**: só muda a ordem em que os menus são lidos.
 
 ## Limites e prazo (BSV-72)
 
@@ -181,6 +257,18 @@ Linha de meta (uma por site com meta configurada, ao fim da rodada):
 `sitemap=N` = ofertas gravadas pelo complemento do sitemap naquela rodada; `paginas=P/max` = páginas
 individuais baixadas / limite máximo. A linha sai em WARN quando `gravadas < meta` ("abaixo da meta").
 
+Linha de área (BSV-81, sempre INFO, sem Telegram):
+
+```
+[area] ELAS=21/21 (36%) TECH=5/4 MEU_LAR=4/4 FAMILIA=2/4! sem_area=26 total=58
+```
+
+`ÁREA=gravadas/reserva`, só das áreas com fonte nesta rodada, Elas primeiro; `(36%)` = Elas sobre o total
+gravado; `!` = reserva não cheia **e** fonte esgotada: os menus da área foram lidos até a última oferta (para
+slug do Pechinchou, os menus dele no fim e o complemento do sitemap lido até o fim; `meta` cheia é cota, não fim). Sem `!` e abaixo da reserva = a
+fonte ainda tinha oferta e a rodada parou antes (`teto` do site, `teto_rodada`, prazo, bloqueio ou pausa). `sem_area` = gravadas sem área (menus gerais, sitemap do Pelando, slug sem mapa). Com `log_debug`,
+`[area] sem_mapa: saude(3), bebidas(1)` lista os slugs do Pechinchou sem área.
+
 Linha de redirect do Promobit (uma por chamada):
 
 ```
@@ -198,6 +286,7 @@ O segundo número é `redirect_max` configurado. Quando chega a `(6/6)`, o Promo
 | `sem_url`, `encurtador_nao_resolvido` | redirect do Promobit sem link; encurtador sem `Location` em 3 saltos |
 | `vista_local`, `vista_rodada`, `vista_fila`, `vista_oferta`, `mesmo_titulo` | já vista (os 4 casos) |
 | `sem_preco` | preço ausente ou zero |
+| `desconto_baixo` | preço "de" do site dá desconto abaixo de `desconto_min_pct` (BSV-81); permanente |
 | `banco_timeout` | estouro do `call_timeout` ao gravar; não-permanente (a próxima rodada pode detectar como `vista_fila`/`vista_oferta` se o COMMIT tinha acontecido); dois seguidos → `BancoFora` |
 | `erro_banco`, `erro_insert` | erro do banco que não é de conexão; a oferta é tentada na próxima rodada |
 

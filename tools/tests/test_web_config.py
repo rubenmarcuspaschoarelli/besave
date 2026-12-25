@@ -25,7 +25,7 @@ def test_padroes_da_spec(tmp_path):
     assert (cfg['pausa_s'], cfg['por_menu'], cfg['teto_rodada'], cfg['idade_max_horas']) == ((3, 6), 10, 70, 24)
     assert cfg['sites'] == {
         'PELANDO': {
-            'habilitado': True, 'teto': 30, 'meta': 20, 'complemento_max': 60,
+            'habilitado': True, 'teto': 40, 'meta': 20, 'complemento_max': 60,
             'sitemap': 'https://www.pelando.com.br/sitemaps/promotions_recent.xml',
             'menus': [
                 'https://www.pelando.com.br/recentes',
@@ -39,6 +39,10 @@ def test_padroes_da_spec(tmp_path):
                 'https://www.pelando.com.br/c/esporte-e-vida',
                 'https://www.pelando.com.br/c/para-eles',
             ],
+            'areas_menu': {
+                '/c/para-elas': 'ELAS', '/c/para-minha-familia': 'FAMILIA', '/c/para-meu-lar': 'MEU_LAR',
+                '/c/cultura': 'CULTURA', '/c/tech-lover': 'TECH', '/c/esporte-e-vida': 'ESPORTE_VIDA',
+                '/c/para-eles': 'ELES'},
         },
         'PROMOBIT': {'habilitado': True, 'teto': 4, 'intervalo_redirect_s': 60, 'redirect_max': 6,
                      'menus': ['https://www.promobit.com.br/',
@@ -55,6 +59,8 @@ def test_padroes_da_spec(tmp_path):
                 'https://pechinchou.com.br/pechinchas',
                 'https://pechinchou.com.br/lojas/amazon',
             ],
+            'areas_categoria': {'moda-beleza-e-perfumaria': 'ELAS', 'eletronicos': 'TECH',
+                                'ar-e-ventilacao': 'MEU_LAR'},
         },
     }
     assert 'Chrome' in cfg['user_agent'] and 'Windows' in cfg['user_agent']
@@ -224,7 +230,7 @@ def test_agendar_mostra_a_tarefa():
     py = WEB / '.venv' / 'Scripts' / 'python.exe'
     assert rodar() == [
         'tarefa=besave-captura-web',
-        'horarios=08:00,12:00,17:00',
+        'horarios=08:00,10:00,12:00,15:00,17:00,20:00',
         f'executa={py} "{WEB / "main.py"}"',
         f'pasta={WEB}',
         'logon=Interactive',
@@ -240,7 +246,7 @@ def test_agendar_registra_com_os_objetos_montados():
     texto = (WEB / 'agendar.ps1').read_text(encoding='utf-8')
     assert ("Register-ScheduledTask -TaskName $Nome -Action $acao -Trigger $gatilhos -Settings $config "
             "-Principal $principal `") in texto
-    assert "$Horarios = @('08:00', '12:00', '17:00')" in texto
+    assert "$Horarios = @('08:00', '10:00', '12:00', '15:00', '17:00', '20:00')" in texto
     assert "New-ScheduledTaskSettingsSet -StartWhenAvailable:$false `" in texto
     assert "-ExecutionTimeLimit (New-TimeSpan -Minutes $LimiteMinutos) -MultipleInstances IgnoreNew `" in texto
     assert "[int]$LimiteMinutos = 30," in texto
@@ -308,10 +314,10 @@ def test_padroes_bsv71_cotas(tmp_path):
 
 
 def test_padroes_bsv71_menus_e_teto(tmp_path):
-    """CFG-02: Pelando 10 menus e teto=30; Pechinchou 5 menus (lojas/amazon) e teto=30."""
+    """CFG-02: Pelando 10 menus e teto=40 (BSV-81, decisão do dono de 23/12); Pechinchou 5 menus (lojas/amazon) e teto=30."""
     cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
     pel = cfg['sites']['PELANDO']
-    assert pel['teto'] == 30
+    assert pel['teto'] == 40
     assert len(pel['menus']) == 10
     assert 'https://www.pelando.com.br/c/para-elas' in pel['menus']
     assert 'https://www.pelando.com.br/c/para-eles' in pel['menus']
@@ -392,3 +398,88 @@ def test_pausa_s_igual_e_valido(tmp_path):
     """M-CFG-3: pausa_s=[N, N] com valores iguais é válido (regra v[0] <= v[1])."""
     cfg = _cfg(tmp_path, {'pausa_s': [3, 3]})
     assert cfg['pausa_s'] == (3, 3)
+
+
+# -- BSV-81: desconto mínimo, cota e área da captura -------------------------------------------------------
+
+AREAS_CONTRATO = Path(__file__).resolve().parents[2] / 'packages' / 'contract' / 'schema' / 'enums.schema.json'
+
+
+def test_padroes_bsv81(tmp_path):
+    cfg = carregar(str(tmp_path / 'nao-existe.json'), {})
+    assert cfg['desconto_min_pct'] == 15
+    assert cfg['cota_area_pct'] == {'ELAS': 30, '_outras': 5}
+    assert cfg['sites']['PELANDO']['areas_menu'] == {
+        '/c/para-elas': 'ELAS', '/c/para-minha-familia': 'FAMILIA', '/c/para-meu-lar': 'MEU_LAR',
+        '/c/cultura': 'CULTURA', '/c/tech-lover': 'TECH', '/c/esporte-e-vida': 'ESPORTE_VIDA',
+        '/c/para-eles': 'ELES'}
+    assert cfg['sites']['PECHINCHOU']['areas_categoria'] == {
+        'moda-beleza-e-perfumaria': 'ELAS', 'eletronicos': 'TECH', 'ar-e-ventilacao': 'MEU_LAR'}
+
+
+def test_areas_iguais_ao_enum_do_contrato():
+    from webapoio.config import AREAS
+    enum = json.loads(AREAS_CONTRATO.read_text(encoding='utf-8'))['$defs']['Area']['enum']
+    assert list(AREAS) == enum
+
+
+@pytest.mark.parametrize('valor', [0, 15, 90])
+def test_desconto_min_pct_valido(tmp_path, valor):
+    assert _cfg(tmp_path, {'desconto_min_pct': valor})['desconto_min_pct'] == valor
+
+
+@pytest.mark.parametrize('valor', [-1, 91, 15.5, '15', True, None])
+def test_desconto_min_pct_invalido_vira_15_com_warn(tmp_path, caplog, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'desconto_min_pct': valor})
+    assert cfg['desconto_min_pct'] == 15
+    assert [r.getMessage() for r in caplog.records] == ['config: desconto_min_pct invalido; usando o padrao 15']
+
+
+def test_cota_area_valida(tmp_path):
+    assert _cfg(tmp_path, {'cota_area_pct': {'ELAS': 40, 'TECH': 10}})['cota_area_pct'] == {'ELAS': 40, 'TECH': 10}
+
+
+@pytest.mark.parametrize('valor', [{'ELA': 30}, {'ELAS': 101}, {'ELAS': '30'}, {}, [30], {'ELAS': 30, 'X': 5}])
+def test_cota_area_invalida_vira_padrao_com_warn(tmp_path, caplog, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'cota_area_pct': valor})
+    assert cfg['cota_area_pct'] == {'ELAS': 30, '_outras': 5}
+    assert len(caplog.records) == 1 and 'cota_area_pct invalido' in caplog.records[0].getMessage()
+
+
+def test_areas_menu_e_categoria_validos(tmp_path):
+    cfg = _cfg(tmp_path, {'sites': {'PELANDO': {'areas_menu': {'/c/para-elas': 'ELAS'}},
+                                    'PECHINCHOU': {'areas_categoria': {'saude': 'ELAS', 'outros': 'OUTROS'}}}})
+    assert cfg['sites']['PELANDO']['areas_menu'] == {'/c/para-elas': 'ELAS'}
+    assert cfg['sites']['PECHINCHOU']['areas_categoria'] == {'saude': 'ELAS', 'outros': 'OUTROS'}
+
+
+@pytest.mark.parametrize('site,chave,valor', [
+    ('PELANDO', 'areas_menu', {'/c/para-elas': 'ELAS', '/c/tech-lover': 'TECNOLOGIA'}),
+    ('PELANDO', 'areas_menu', {'c/para-elas': 'ELAS'}),
+    ('PELANDO', 'areas_menu', ['ELAS']),
+    ('PECHINCHOU', 'areas_categoria', {'eletronicos': 'TECH', 'saude': 'Elas'}),
+    ('PECHINCHOU', 'areas_categoria', {'eletronicos': None}),
+])
+def test_area_fora_do_enum_derruba_a_chave_inteira(tmp_path, caplog, site, chave, valor):
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'sites': {site: {chave: valor}}})
+    assert cfg['sites'][site][chave] == PADROES['sites'][site][chave]
+    assert [r.getMessage() for r in caplog.records] == [
+        f'config: sites.{site}.{chave} invalido (area fora do enum?); usando o padrao']
+
+
+def test_bloco_areas_categoria_do_readme_carrega_sem_warn_e_saude_fica_sem_area(tmp_path, caplog):
+    """BSV81-21: o bloco do README entra no config.json do dono sem cair no padrão; `saude` sem área."""
+    import re
+    texto = (WEB / 'README.md').read_text(encoding='utf-8')
+    bloco = json.loads('{' + re.search(r'```json\n("areas_categoria".*?)\n```', texto, re.DOTALL).group(1) + '}')
+    with caplog.at_level(logging.WARNING, logger='captura_web'):
+        cfg = _cfg(tmp_path, {'sites': {'PECHINCHOU': bloco}})
+    assert not caplog.records
+    mapa = cfg['sites']['PECHINCHOU']['areas_categoria']
+    assert mapa == bloco['areas_categoria'] and len(mapa) == 19
+    assert 'saude' not in mapa
+    assert PADROES['sites']['PECHINCHOU']['areas_categoria'] == {
+        'moda-beleza-e-perfumaria': 'ELAS', 'eletronicos': 'TECH', 'ar-e-ventilacao': 'MEU_LAR'}

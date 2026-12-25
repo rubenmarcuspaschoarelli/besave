@@ -3,7 +3,7 @@
   Registra (ou remove) a tarefa "besave-captura-web" no Agendador do Windows (BSV-66).
 
 .DESCRIPTION
-  Roda "python main.py" nesta pasta nos horarios dados (padrao 08:00, 12:00 e 17:00), com o usuario
+  Roda "python main.py" nesta pasta nos horarios dados (padrao 08:00, 10:00, 12:00, 15:00, 17:00 e 20:00; BSV-81), com o usuario
   atual e so quando ele estiver logado. PC desligado no horario = rodada perdida (sem "executar assim
   que possivel"). Sem repeticao; limite de 30 min; uma instancia por vez.
 
@@ -15,7 +15,7 @@
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [string[]]$Horarios = @('08:00', '12:00', '17:00'),
+    [string[]]$Horarios = @('08:00', '10:00', '12:00', '15:00', '17:00', '20:00'),
     [string]$Python = '',
     [int]$LimiteMinutos = 30,
     [switch]$Remover,

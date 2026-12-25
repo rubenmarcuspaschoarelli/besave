@@ -9,10 +9,12 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
 
 from . import cupons as cup
 from .banco import BancoFora, BancoTimeout, ErroDado
+from .config import OUTRAS
 from .estado import atualizar_em_curso
 from .extrair import (
     EXTRATORES,
@@ -39,12 +41,24 @@ TITULO_MAX = 350
 # Fora: futura, sem_url, encurtador_nao_resolvido, erro_banco, erro_insert (podem dar certo depois).
 PERMANENTES = {'gravada', 'incompleta', 'status', 'tipo', 'oculta', 'tipo_preco', 'preco_texto', 'antiga',
                'loja_fora', 'url_invalida', 'url_longa', 'ml_social', 'vista_rodada', 'vista_fila', 'vista_oferta',
-               'mesmo_titulo', 'sem_preco'}
+               'mesmo_titulo', 'sem_preco', 'desconto_baixo'}
 INVALIDAS = {'incompleta', 'status', 'tipo', 'oculta', 'tipo_preco', 'preco_texto'}
 
 
 def rotulo_menu(url):
     return urlsplit(url).path or '/'
+
+
+def reserva(pct, teto_rodada):
+    """`ceil(pct × teto_rodada / 100)` em inteiros."""
+    return -(-pct * teto_rodada // 100)
+
+
+def desconto_pct(de, por):
+    """`round((1 - por/de) * 100)` (CONTRATO §3, meio para cima); None sem `de` ou com `de <= por`."""
+    if de is None or por is None or de <= por:
+        return None
+    return int(((1 - por / de) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 @dataclass
@@ -112,6 +126,10 @@ class Resultado:
     prazo_atingido: bool = False
     ultimo_passo: str | None = None
     prazo_min: int = 25
+    areas: Counter = field(default_factory=Counter)     # gravadas por área da captura (BSV-81)
+    sem_mapa: Counter = field(default_factory=Counter)  # gravadas do Pechinchou com slug sem área
+    reservas: dict = field(default_factory=dict)        # {área: reserva}, Elas primeiro (BSV-81)
+    esgotadas: set = field(default_factory=set)         # áreas com reserva não cheia e fonte esgotada
 
 
 def mensagem(resultado):
@@ -156,6 +174,8 @@ class Rodada:
         self._prazo_dt = agora() + timedelta(minutes=prazo_min)
         self._prazo_min = prazo_min
         self.r = Resultado(prazo_min=prazo_min)
+        self._areas_menu = (cfg['sites'].get(PELANDO) or {}).get('areas_menu') or {}
+        self._areas_categoria = (cfg['sites'].get(PECHINCHOU) or {}).get('areas_categoria') or {}
         self.sites = []
         for chave in ORDEM_SITES:
             s = cfg['sites'].get(chave) or {}
@@ -172,6 +192,28 @@ class Rodada:
                 site = _Site(chave, menus, teto=teto, meta=meta,
                              sitemap_cfg=sitemap_cfg, complemento_max=complemento_max)
                 self.sites.append(site)
+        self._calcular_reservas()
+
+    def _site(self, chave):
+        return next((s for s in self.sites if s.chave == chave), None)
+
+    def _calcular_reservas(self):
+        """Áreas com fonte nesta rodada: Elas primeiro, depois menus do Pelando e `areas_categoria`."""
+        ordem = []
+        pel, pec = self._site(PELANDO), self._site(PECHINCHOU)
+        for m in pel.menus if pel else []:
+            a = self._areas_menu.get(m.rotulo)
+            if a and a not in ordem:
+                ordem.append(a)
+        for a in self._areas_categoria.values() if pec else []:
+            if a not in ordem:
+                ordem.append(a)
+        if 'ELAS' in ordem:
+            ordem.remove('ELAS')
+            ordem.insert(0, 'ELAS')
+        cota = self.cfg.get('cota_area_pct') or {}
+        teto = self.cfg['teto_rodada']
+        self.r.reservas = {a: reserva(cota.get(a, cota.get(OUTRAS, 0)), teto) for a in ordem}
 
     def _parar_bloqueado(self, site, codigo):
         """Para o site por bloqueio (403/429): registra problema, preenche nao_avaliadas e agenda pausa."""
@@ -193,6 +235,7 @@ class Rodada:
     def executar(self):
         teto = self.cfg['teto_rodada']
         try:
+            self._fase_a()
             while self.r.gravadas < teto:
                 if self._prazo_passou():
                     self.r.prazo_atingido = True
@@ -217,6 +260,8 @@ class Rodada:
         except BancoFora as e:
             log.error('banco fora do ar (%s); rodada interrompida', e)
             self.r.banco_fora = True
+        self.r.esgotadas = {a for a, res in self.r.reservas.items()
+                            if self.r.areas[a] < res and self._fonte_esgotada(a)}
         for site in self.sites:
             if site.meta is not None:
                 self.r.resumo_sitemap[site.chave] = ResultadoSitemap(
@@ -226,6 +271,48 @@ class Rodada:
                 )
         self.r.ultimo_passo = self._ultimo_passo
         return self.r
+
+    def _fase_a(self):
+        """Reserva (BSV-81): só os menus de área do Pelando, área a área (Elas primeiro), até a reserva
+        encher ou a fonte acabar. Não muda o ponteiro do site; cada menu guarda a `pos` para a fase B."""
+        pel = self._site(PELANDO)
+        if pel is None or pel.parado or self._em_pausa(pel):
+            return
+        teto = self.cfg['teto_rodada']
+        for area, res in self.r.reservas.items():
+            menus = [m for m in pel.menus if self._areas_menu.get(m.rotulo) == area]
+            limite = max(self.cfg['por_menu'], res)
+            k = 0
+            while menus and self.r.areas[area] < res:
+                if pel.parado or self.r.gravadas >= teto or self._prazo_passou():
+                    return
+                lido = False
+                for j in range(len(menus)):
+                    menu = menus[(k + j) % len(menus)]
+                    if menu.fim or menu.gravadas >= limite:
+                        continue
+                    lido = self._ler_menu(pel, menu)
+                    if lido is None:
+                        return
+                    if lido:
+                        k = (k + j + 1) % len(menus)
+                        break
+                if not lido:
+                    break  # fonte da área esgotada
+
+    def _fonte_esgotada(self, area):
+        """A área leu tudo o que tinha: menus do Pelando da área lidos até o fim e, se a área tem slug no
+        Pechinchou, os menus dele no fim e o complemento acabado. Site parado (teto, bloqueio, pausa) não conta."""
+        pel, pec = self._site(PELANDO), self._site(PECHINCHOU)
+        for m in pel.menus if pel else []:
+            if self._areas_menu.get(m.rotulo) == area and not m.fim:
+                return False
+        if pec and area in self._areas_categoria.values():
+            if not all(m.fim for m in pec.menus):
+                return False
+            if pec.meta is not None and pec.sitemap_cfg and not pec._sm_fim:  # meta cheia é cota, não fim
+                return False
+        return True
 
     def _preencher_nao_avaliadas_prazo(self):
         """Preenche nao_avaliadas em todos os menus e no sitemap ainda não esgotados."""
@@ -266,14 +353,45 @@ class Rodada:
         if item not in self.r.problemas:
             self.r.problemas.append(item)
 
-    def _turno(self, site):
-        if site.parado:
-            return False
+    def _em_pausa(self, site):
         pausa_ate = self.pausas.get(site.chave)
         if pausa_ate is not None and pausa_ate > self.agora():
             hora_bra = pausa_ate.astimezone(_BRASILIA).strftime('%d/%m %H:%M')
             log.info('%s em pausa ate %s (Brasilia) por bloqueio; site pulado.', NOMES[site.chave], hora_bra)
             site.parado = True
+            return True
+        return False
+
+    def _ler_menu(self, site, menu):
+        """Lê o menu da `pos` até gravar uma (True) ou esgotar (False); None = o site para neste turno."""
+        try:
+            if menu.ofertas is None:
+                self._baixar(site, menu)
+            while not menu.fim and menu.pos < len(menu.ofertas):
+                if self._prazo_passou():
+                    return None
+                oferta = menu.ofertas[menu.pos]
+                if self._redirect_max_atingido(site):
+                    return None
+                menu.pos += 1
+                self._rotulo_atual = menu.rotulo
+                if self._processar(site, menu, oferta):
+                    site.gravadas += 1
+                    if site.teto is not None and site.gravadas >= site.teto:
+                        site.parado = True
+                    return True
+            menu.fim = True
+        except Bloqueado as e:
+            log.warning('%s bloqueado (HTTP %s) em %s; site parado na rodada',
+                        NOMES[site.chave], e.codigo, menu.rotulo)
+            self._parar_bloqueado(site, e.codigo)
+            return None
+        return False
+
+    def _turno(self, site):
+        if site.parado:
+            return False
+        if self._em_pausa(site):
             return False
         n = len(site.menus)
         for k in range(n):
@@ -281,29 +399,12 @@ class Rodada:
             menu = site.menus[i]
             if menu.fim or menu.gravadas >= self.cfg['por_menu']:
                 continue
-            try:
-                if menu.ofertas is None:
-                    self._baixar(site, menu)
-                while not menu.fim and menu.pos < len(menu.ofertas):
-                    if self._prazo_passou():
-                        return False
-                    oferta = menu.ofertas[menu.pos]
-                    if self._redirect_max_atingido(site):
-                        return False
-                    menu.pos += 1
-                    self._rotulo_atual = menu.rotulo
-                    if self._processar(site, menu, oferta):
-                        site.gravadas += 1
-                        site.ponteiro = (i + 1) % n
-                        if site.teto is not None and site.gravadas >= site.teto:
-                            site.parado = True
-                        return True
-                menu.fim = True
-            except Bloqueado as e:
-                log.warning('%s bloqueado (HTTP %s) em %s; site parado na rodada',
-                            NOMES[site.chave], e.codigo, menu.rotulo)
-                self._parar_bloqueado(site, e.codigo)
+            lido = self._ler_menu(site, menu)
+            if lido is None:
                 return False
+            if lido:
+                site.ponteiro = (i + 1) % n
+                return True
         # menus esgotados: tenta complemento pelo sitemap
         if (site.meta is not None and site.sitemap_cfg and not site._sm_fim and not site.parado
                 and site.gravadas < site.meta):
@@ -474,11 +575,24 @@ class Rodada:
         menu.gravadas += 1
         menu.resumo.gravadas += 1
         self.r.gravadas += 1
+        area = self.area_captura(site, menu, oferta)
+        if area:
+            self.r.areas[area] += 1
+        elif site.chave == PECHINCHOU:
+            self.r.sem_mapa[oferta.categoria or '-'] += 1
         self.r.linhas.append(linha)
         if linha.get('id') is not None:
             menu.resumo.ids.append(linha['id'])
             self.r.ids.append(linha['id'])
         return True
+
+    def area_captura(self, site, menu, oferta):
+        """Área da captura (BSV-81): menu do Pelando ou categoria do Pechinchou; só para cota e log."""
+        if site.chave == PELANDO:
+            return self._areas_menu.get(menu.rotulo) if menu.rotulo != 'sitemap' else None
+        if site.chave == PECHINCHOU:
+            return self._areas_categoria.get(oferta.categoria)
+        return None
 
     # -- filtros, na ordem da Saída 3 ----------------------------------------------------------------
     def _avaliar(self, site, oferta):
@@ -491,6 +605,11 @@ class Rodada:
             return 'antiga', None
         if oferta.publicada - agora > FUTURO_MAX:
             return 'futura', None
+        # BSV-81: antes de qualquer requisição extra; sem `de` passa; Promobit sem mudança (regra 3)
+        if site.chave != PROMOBIT:
+            pct = desconto_pct(oferta.preco_de, oferta.preco_por)
+            if pct is not None and pct < self.cfg.get('desconto_min_pct', 15):
+                return 'desconto_baixo', None
 
         url = oferta.url
         if site.chave == PROMOBIT:
@@ -611,6 +730,26 @@ def linhas_meta(resultado, cfg):
                  f'paginas={sm_paginas}/{complemento_max}{sufixo})')
         saida.append((linha, abaixo))
     return saida
+
+
+def linhas_area(resultado):
+    """(linha INFO `[area]`, linha DEBUG `[area] sem_mapa: …` ou None) — BSV-81 Saída 5."""
+    total = resultado.gravadas
+    partes = []
+    for area, res in resultado.reservas.items():
+        g = resultado.areas[area]
+        parte = f'{area}={g}/{res}' + ('!' if area in resultado.esgotadas else '')
+        if area == 'ELAS':
+            pct = int((Decimal(100 * g) / total).quantize(Decimal(1), rounding=ROUND_HALF_UP)) if total else 0
+            parte += f' ({pct}%)'
+        partes.append(parte)
+    sem_area = total - sum(resultado.areas.values())
+    info = ' '.join(['[area]', *partes, f'sem_area={sem_area}', f'total={total}'])
+    debug = None
+    if resultado.sem_mapa:
+        itens = sorted(resultado.sem_mapa.items(), key=lambda kv: (-kv[1], kv[0]))
+        debug = '[area] sem_mapa: ' + ', '.join(f'{s}({n})' for s, n in itens)
+    return info, debug
 
 
 def linhas_resumo(resultado):

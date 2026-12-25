@@ -19,8 +19,9 @@ Decisões do dono em 23/12/2026:
 - **Cota por área:** **Elas 30%**, cada uma das outras áreas com categoria no site **5%**; o resto é livre.
 
 Hoje a área só é conhecida depois, no robô das lojas (`DS_COMUNIDADE`, classificador). A captura não tem área; o
-que ela tem é **de onde veio** a oferta: o menu de categoria do Pelando (`/c/para-elas` …) e o campo `category` do
-item no Pechinchou (`props.pageProps.promos.results[].category.slug`, já presente na fixture `pechinchou_lista.html`).
+que ela tem é **de onde veio** a oferta: o menu de categoria do Pelando (`/c/para-elas` …) e a categoria do item no
+Pechinchou (`props.pageProps.promos.results[].subcategory.category.slug`, já presente na fixture
+`pechinchou_lista.html`; `category.slug` no topo do item é aceito e vence, se existir).
 Essa é a **área da captura**: serve só para a cota e o log. Não vai para o banco e não substitui o classificador.
 
 ## Saídas
@@ -51,13 +52,17 @@ Essa é a **área da captura**: serve só para a cota e o log. Não vai para o b
      | `/c/para-eles` | `ELES` |
 
      Menus gerais (`/recentes`, `/mais-baratos`, `/mais-quentes`) e o sitemap → sem área.
-   - Pechinchou: a área vem do `category.slug` do item, pela chave `areas_categoria`. Padrão inicial:
+   - Pechinchou: a área vem do `subcategory.category.slug` do item (ou do `category.slug`, que vence se existir),
+     pela chave `areas_categoria`. Padrão inicial:
      `moda-beleza-e-perfumaria → ELAS`, `eletronicos → TECH`, `ar-e-ventilacao → MEU_LAR`. Slug sem mapeamento
      → sem área. **O agente não inventa o resto da tabela:** baixa uma vez as 5 listas do Pechinchou (com a pausa de
-     `pausa_s`), lista os `category.slug` e `name` que aparecem e põe a lista no resumo da PR com a área que propõe;
+     `pausa_s`), lista os `subcategory.category.slug` e `name` que aparecem e põe a lista no resumo da PR com a área que propõe;
      só os três acima entram no padrão. O dono completa no `config.json`.
    - Valores de área = enum `Area` do CONTRATO §2.3. Valor fora do enum no config → chave inteira cai no padrão com
      WARN.
+   - **Teto do Pelando: 40** (`sites.PELANDO.teto`; decisão do dono de 23/12/2026). Com 30, as reservas de área
+     da fase A (Elas 21 + 4 por área) fechavam o site antes da fase B, e os menus gerais (`/recentes`,
+     `/mais-baratos`, `/mais-quentes`, ~9,5 gravadas por rodada) ficavam sem vaga. O `teto_rodada` continua 70.
 4. **Cota por área** (chave `cota_area_pct`, padrão `{"ELAS": 30, "_outras": 5}`).
    - **Reserva** de cada área = `ceil(pct × teto_rodada / 100)`. Com `teto_rodada` 70: Elas **21**; cada outra área
      que tiver fonte nesta rodada (menu de categoria ou slug mapeado) **4**. `_outras` vale para toda área do
@@ -131,6 +136,6 @@ Essa é a **área da captura**: serve só para a cota e o log. Não vai para o b
 
 ## Definition of done
 PR para `develop` com código, `agendar.ps1`, testes, README, `config.example.json`, `validation.md` do Verifier
-independente (sensor de discriminação) e evidência redigida. O resumo da PR traz a lista de `category.slug` do
+independente (sensor de discriminação) e evidência redigida. O resumo da PR traz a lista de `subcategory.category.slug` do
 Pechinchou com a área proposta (Saída 3) e propõe uma decisão para `docs/DECISOES.md`: 6 rodadas, desconto mínimo de
 15% com "sem de passa", cota Elas 30% / outras 5% pela ordem dos menus, sem recusar oferta.
